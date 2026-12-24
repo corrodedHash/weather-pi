@@ -5,7 +5,7 @@ use config::{Config, File};
 /// Canonical configuration directory for this release.
 pub const CANONICAL_DIR: &str = "/etc/weather-pi";
 /// Directory used by releases before the rename. Read as a fallback for one
-/// release; see the migration plan in the release-pipeline change.
+/// release.
 pub const LEGACY_DIR: &str = "/etc/skyscreen";
 
 /// Load `<name>.toml` from the canonical directory, falling back to the legacy
