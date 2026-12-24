@@ -3,7 +3,7 @@ use std::{env, path::Path, process::Command};
 /// Compile-time version stamp.
 ///
 /// Resolution order:
-/// 1. `WEATHER_PI_VERSION` (set by the release workflow and the package build).
+/// 1. `WEATHER_PI_VERSION`, when set by the caller.
 /// 2. `git describe --tags --always --dirty` so a local build identifies its
 ///    exact revision.
 /// 3. The crate version from `Cargo.toml`, which keeps non-git source archives
