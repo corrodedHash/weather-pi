@@ -2,6 +2,9 @@
 # Rust itself is pinned by rust-toolchain.toml, which rustup, cargo, editors and
 # mise all honour. Only auxiliary tools are declared here.
 "aqua:cross-rs/cross" = "0.2.5"
+# pipx is declared here so the Ansible CLI is available to `mise run deploy`.
+"aqua:pypa/pipx" = "1.22.0"
+"pipx:ansible-core" = "2.22.1"
 
 [tasks.check]
 description = "Format, lint and test the application"
@@ -12,7 +15,7 @@ description = "Build the release binary for armv6/armv7 (Raspberry Pi Zero, armh
 run = "cross build --target arm-unknown-linux-gnueabihf --release"
 
 [tasks.deploy]
-description = "Install the binary, config and service on a Raspberry Pi over SSH"
+description = "Provision weather-pi over SSH with Ansible (app, reverse SSH, unattended upgrades)"
 run = "bash scripts/deploy.sh"
 
 [tasks.sim]

@@ -1,6 +1,9 @@
 /target
 /dist
 
+# Local Ansible inventory (host and VPS details)
+/ansible/inventory.yml
+
 # Python bytecode from local py_compile runs
 __pycache__/
 *.pyc

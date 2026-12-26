@@ -1,0 +1,9 @@
+// Managed by Ansible for weather-pi.
+// The distribution's 50unattended-upgrades supplies the allowed origins.
+{% if unattended_upgrades_automatic_reboot | bool %}
+Unattended-Upgrade::Automatic-Reboot "true";
+Unattended-Upgrade::Automatic-Reboot-Time "{{ unattended_upgrades_automatic_reboot_time }}";
+Unattended-Upgrade::Automatic-Reboot-WithUsers "true";
+{% else %}
+Unattended-Upgrade::Automatic-Reboot "false";
+{% endif %}
