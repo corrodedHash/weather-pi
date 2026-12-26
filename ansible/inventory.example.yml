@@ -1,0 +1,29 @@
+---
+# Copy this file to ansible/inventory.yml (gitignored) and fill in the values
+# for your device and VPS.
+all:
+  children:
+    weather_pi:
+      hosts:
+        weather-pi:
+          # SSH destination Ansible connects to. This can be the LAN address,
+          # mDNS name, or an ~/.ssh/config alias (including one that uses a
+          # ProxyJump through the VPS once reverse-ssh is working).
+          ansible_host: weather-pi
+          ansible_user: weather-pi
+          ansible_become: true
+
+      vars:
+        # Reverse SSH client settings. The VPS forwarding account, sshd config
+        # and authorized_keys entry are managed outside this repository.
+        reverse_ssh_host: vps.example.org
+        reverse_ssh_port: 22
+        reverse_ssh_user: weatherpi-tunnel
+        reverse_ssh_remote_port: 2201
+
+        # VPS SSH host public key (normally a bare "ssh-ed25519 AAAA..." line).
+        # The playbook writes it to /etc/reverse-ssh/known_hosts and pins it;
+        # when reverse_ssh_port is not 22 it adds the "[host]:port" prefix.
+        # Get it on the VPS with:
+        #   sudo cat /etc/ssh/ssh_host_ed25519_key.pub
+        reverse_ssh_host_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... comment"

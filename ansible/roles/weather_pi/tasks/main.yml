@@ -1,0 +1,122 @@
+---
+- name: Check whether hardware groups exist
+  ansible.builtin.command:
+    cmd: getent group {{ item }}
+  loop: "{{ weather_pi_hardware_groups }}"
+  register: weather_pi_group_checks
+  changed_when: false
+  failed_when: false
+
+- name: Set available hardware groups
+  ansible.builtin.set_fact:
+    weather_pi_available_groups: >-
+      {{ weather_pi_group_checks.results
+         | selectattr('rc', 'equalto', 0)
+         | map(attribute='item')
+         | list }}
+
+- name: Check for an existing weather-pi user
+  ansible.builtin.command:
+    cmd: getent passwd {{ weather_pi_service_user }}
+  register: weather_pi_user_check
+  changed_when: false
+  failed_when: false
+
+- name: Create weather-pi service group
+  ansible.builtin.group:
+    name: "{{ weather_pi_service_group }}"
+    system: true
+    state: present
+
+- name: Create weather-pi service user
+  ansible.builtin.user:
+    name: "{{ weather_pi_service_user }}"
+    group: "{{ weather_pi_service_group }}"
+    system: true
+    home: /var/lib/weather-pi
+    create_home: true
+    shell: /usr/sbin/nologin
+  when: weather_pi_user_check.rc != 0
+
+- name: Add weather-pi user to hardware groups
+  ansible.builtin.user:
+    name: "{{ weather_pi_service_user }}"
+    groups: "{{ weather_pi_available_groups }}"
+    append: true
+  when: weather_pi_available_groups | length > 0
+
+- name: Create weather-pi configuration and asset directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - /etc/weather-pi
+    - /usr/share/weather-pi
+
+- name: Check for the built weather-pi binary
+  ansible.builtin.stat:
+    path: "{{ weather_pi_binary }}"
+  delegate_to: localhost
+  become: false
+  register: weather_pi_binary_stat
+  run_once: true
+
+- name: Require the built weather-pi binary
+  ansible.builtin.assert:
+    that:
+      - weather_pi_binary_stat.stat.exists
+      - weather_pi_binary_stat.stat.executable
+    fail_msg: "Missing {{ weather_pi_binary }}; run 'mise run build:armv6' first"
+  run_once: true
+
+- name: Install weather-pi binary
+  ansible.builtin.copy:
+    src: "{{ weather_pi_binary }}"
+    dest: /usr/bin/weather-pi
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Restart weather-pi
+
+- name: Install weather-pi configuration
+  ansible.builtin.copy:
+    src: "{{ weather_pi_repo_root }}/assets/{{ item }}"
+    dest: "/etc/weather-pi/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - greeter.toml
+    - countdown.toml
+  notify: Restart weather-pi
+
+- name: Install weather-pi BMP assets
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/usr/share/weather-pi/{{ item | basename }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ query('ansible.builtin.fileglob', weather_pi_repo_root ~ '/assets/*.bmp') }}"
+  loop_control:
+    label: "{{ item | basename }}"
+  notify: Restart weather-pi
+
+- name: Install weather-pi systemd unit
+  ansible.builtin.copy:
+    src: "{{ weather_pi_repo_root }}/assets/weather-pi.service"
+    dest: /etc/systemd/system/weather-pi.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart weather-pi
+
+- name: Enable and start weather-pi.service
+  ansible.builtin.systemd:
+    name: weather-pi.service
+    enabled: true
+    state: started
+    daemon_reload: true

@@ -1,0 +1,32 @@
+[Unit]
+Description=Reverse SSH tunnel to {{ reverse_ssh_host }}
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User={{ reverse_ssh_service_user }}
+Group={{ reverse_ssh_service_group }}
+ExecStart=/usr/bin/ssh -N -T \
+    -o BatchMode=yes \
+    -o ExitOnForwardFailure=yes \
+    -o ServerAliveInterval=30 \
+    -o ServerAliveCountMax=3 \
+    -o StrictHostKeyChecking=yes \
+    -o UserKnownHostsFile={{ reverse_ssh_known_hosts_file }} \
+    -o IdentitiesOnly=yes \
+    -i {{ reverse_ssh_identity_file }} \
+    -p {{ reverse_ssh_port }} \
+    -R {{ reverse_ssh_remote_bind }}:{{ reverse_ssh_remote_port }}:{{ reverse_ssh_local_host }}:{{ reverse_ssh_local_port }} \
+    {{ reverse_ssh_user }}@{{ reverse_ssh_host }}
+Restart=always
+RestartSec=15s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

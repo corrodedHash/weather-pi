@@ -5,12 +5,14 @@ application watches the local network and draws the result on the panel.
 
 ## Requirements
 
-- [mise](https://mise.jdx.dev/) for the task runner and `cross`.
+- [mise](https://mise.jdx.dev/) for the task runner, `cross` and Ansible.
 - [rustup](https://rustup.rs/). `rust-toolchain.toml` pins the nightly the code
   needs; the first build downloads it automatically.
 - Docker or Podman for `cross` when building the armhf binary.
 - A Raspberry Pi running Raspberry Pi OS (32-bit) with WiFi and SSH already
   configured, for example through Raspberry Pi Imager's OS customisation.
+- A VPS with the reverse SSH forwarding account and sshd configuration already
+  set up outside this repository.
 
 ## Flashing the SD card
 
@@ -18,7 +20,7 @@ Use a normal Raspberry Pi OS Lite (32-bit) image. In Raspberry Pi Imager's
 customisation dialog set:
 
 - hostname, e.g. `weather-pi`
-- username `weather-pi` (or set `WEATHER_PI_HOST=user@host` when deploying)
+- username `weather-pi`
 - WiFi SSID, password and country
 - SSH enabled with your public key
 
@@ -32,40 +34,70 @@ mise install
 mise run check        # cargo fmt --check, clippy and tests
 mise run sim          # run the greeter on the desktop simulator
 mise run build:armv6  # release binary for armv6/armv7 (Pi Zero, armhf)
-mise run deploy       # copy binary, config, assets and service over SSH
+mise run deploy       # provision the Pi over SSH with Ansible
 ```
 
 `./build.sh` remains as a wrapper around `mise run build:armv6`.
 
-## Installing on the Pi
+## Provisioning the Pi
+
+Copy the example inventory and fill in the device and reverse SSH settings:
+
+```sh
+cp ansible/inventory.example.yml ansible/inventory.yml
+```
+
+`ansible/inventory.yml` is gitignored. Set:
+
+- `ansible_host` and `ansible_user`: the SSH destination for the Pi (LAN/mDNS
+  name, IP address or `~/.ssh/config` alias)
+- `reverse_ssh_host`, `reverse_ssh_port` and `reverse_ssh_user`: the VPS and
+  forwarding account
+- `reverse_ssh_remote_port`: the loopback port on the VPS forwarded to port 22
+  on the Pi
+- `reverse_ssh_host_key`: the VPS SSH host public key, pinned in
+  `/etc/reverse-ssh/known_hosts`
+
+Build the binary and run the playbook:
 
 ```sh
 mise run build:armv6
 mise run deploy
 ```
 
-`deploy` uses the SSH host alias `weather-pi` by default. Override it with:
-
-```sh
-WEATHER_PI_HOST=weather-pi.local mise run deploy
-WEATHER_PI_HOST=pi@weather-pi.local mise run deploy
-WEATHER_PI_SSH_OPTS="-i ~/.ssh/weather_pi" mise run deploy
-```
-
-It installs:
+`mise run deploy` runs `scripts/deploy.sh`, which invokes
+`ansible-playbook ansible/playbooks/weather-pi.yml`. It installs and configures:
 
 - `/usr/bin/weather-pi`
 - `/etc/weather-pi/greeter.toml` and `/etc/weather-pi/countdown.toml`
 - `/usr/share/weather-pi/*.bmp`
 - `/etc/systemd/system/weather-pi.service`
+- `unattended-upgrades`, `/etc/apt/apt.conf.d/20auto-upgrades` and
+  `/etc/apt/apt.conf.d/52unattended-upgrades-local`, including a scheduled
+  automatic reboot at 02:00 when updates require one
+- `/etc/reverse-ssh/id_ed25519` (generated once if missing),
+  `/etc/reverse-ssh/known_hosts` and `/etc/systemd/system/reverse-ssh.service`
 
-and enables/restarts `weather-pi.service`, which runs `weather-pi greeter` as
-the `weather-pi` user.
+It enables and starts `weather-pi.service`, `reverse-ssh.service`,
+`apt-daily.timer` and `apt-daily-upgrade.timer`.
 
-Check the service with:
+The playbook prints the device's reverse SSH public key. If it is not enrolled
+on the VPS yet, add `/etc/reverse-ssh/id_ed25519.pub` (readable on the Pi with
+`sudo cat /etc/reverse-ssh/id_ed25519.pub`) to the forwarding account's
+`authorized_keys` with the VPS-side `restrict,port-forwarding,permitlisten`
+options. The VPS is not managed by this repository.
+
+Override the inventory path when needed:
+
+```nu
+$env.WEATHER_PI_INVENTORY = "ansible/inventory.pi.yml"; mise run deploy
+```
+
+Check the services with:
 
 ```sh
-ssh weather-pi 'systemctl status weather-pi.service'
+ssh weather-pi 'systemctl status weather-pi.service reverse-ssh.service'
+ssh weather-pi 'sudo journalctl -u reverse-ssh.service -n 50 --no-pager'
 ```
 
 The binary reports its version and target triple:

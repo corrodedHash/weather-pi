@@ -1,0 +1,19 @@
+---
+- name: Provision weather-pi
+  hosts: weather_pi
+  become: true
+  gather_facts: false
+
+  pre_tasks:
+    - name: Ensure Python 3 is available for Ansible modules
+      ansible.builtin.raw: |
+        if ! command -v python3 >/dev/null 2>&1; then
+          DEBIAN_FRONTEND=noninteractive apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y python3
+        fi
+      changed_when: false
+
+  roles:
+    - unattended_upgrades
+    - reverse_ssh
+    - weather_pi

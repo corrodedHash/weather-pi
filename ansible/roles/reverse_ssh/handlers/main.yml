@@ -1,0 +1,6 @@
+---
+- name: Restart reverse-ssh
+  ansible.builtin.systemd:
+    name: "{{ reverse_ssh_service_name }}.service"
+    state: restarted
+    daemon_reload: true

@@ -1,0 +1,98 @@
+---
+- name: Validate reverse-ssh configuration
+  ansible.builtin.assert:
+    that:
+      - reverse_ssh_host | string | length > 0
+      - reverse_ssh_user | string | length > 0
+      - (reverse_ssh_remote_port | string) | length > 0
+      - reverse_ssh_port | int >= 1
+      - reverse_ssh_port | int <= 65535
+      - reverse_ssh_remote_port | int >= 1
+      - reverse_ssh_remote_port | int <= 65535
+      - (reverse_ssh_host_key | string | length > 0) or
+        (reverse_ssh_known_hosts | string | length > 0)
+    fail_msg: >-
+      Set reverse_ssh_host, reverse_ssh_user, reverse_ssh_remote_port and
+      reverse_ssh_host_key (or reverse_ssh_known_hosts) in the inventory.
+
+- name: Create reverse-ssh service group
+  ansible.builtin.group:
+    name: "{{ reverse_ssh_service_group }}"
+    system: true
+    state: present
+
+- name: Create reverse-ssh service user
+  ansible.builtin.user:
+    name: "{{ reverse_ssh_service_user }}"
+    group: "{{ reverse_ssh_service_group }}"
+    system: true
+    shell: /usr/sbin/nologin
+    home: /nonexistent
+    create_home: false
+    state: present
+
+- name: Create reverse-ssh configuration directory
+  ansible.builtin.file:
+    path: "{{ reverse_ssh_state_dir }}"
+    state: directory
+    owner: root
+    group: "{{ reverse_ssh_service_group }}"
+    mode: "0750"
+
+- name: Check for an existing reverse-ssh identity
+  ansible.builtin.stat:
+    path: "{{ reverse_ssh_identity_file }}"
+  register: reverse_ssh_identity_stat
+
+- name: Generate reverse-ssh identity
+  ansible.builtin.command:
+    cmd: >-
+      ssh-keygen -q -t ed25519 -N ''
+      -C reverse-ssh@{{ inventory_hostname }}
+      -f {{ reverse_ssh_identity_file }}
+    creates: "{{ reverse_ssh_identity_file }}"
+  when: not reverse_ssh_identity_stat.stat.exists
+
+- name: Secure reverse-ssh identity files
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    owner: "{{ reverse_ssh_service_user }}"
+    group: "{{ reverse_ssh_service_group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ reverse_ssh_identity_file }}", mode: "0600" }
+    - { path: "{{ reverse_ssh_identity_file }}.pub", mode: "0644" }
+
+- name: Read reverse-ssh public key
+  ansible.builtin.slurp:
+    src: "{{ reverse_ssh_identity_file }}.pub"
+  register: reverse_ssh_public_key
+
+- name: Show reverse-ssh public key
+  ansible.builtin.debug:
+    msg: "Reverse-SSH public key (enroll on the VPS if not done already): {{ reverse_ssh_public_key.content | b64decode | trim }}"
+
+- name: Install reverse-ssh known_hosts
+  ansible.builtin.template:
+    src: known_hosts.j2
+    dest: "{{ reverse_ssh_known_hosts_file }}"
+    owner: root
+    group: "{{ reverse_ssh_service_group }}"
+    mode: "0640"
+  notify: Restart reverse-ssh
+
+- name: Install reverse-ssh systemd unit
+  ansible.builtin.template:
+    src: reverse-ssh.service.j2
+    dest: "/etc/systemd/system/{{ reverse_ssh_service_name }}.service"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart reverse-ssh
+
+- name: Enable and start reverse-ssh
+  ansible.builtin.systemd:
+    name: "{{ reverse_ssh_service_name }}.service"
+    enabled: true
+    state: started
+    daemon_reload: true
