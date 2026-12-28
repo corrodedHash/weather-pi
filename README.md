@@ -35,6 +35,7 @@ accepts SSH on first boot without a custom image build.
 mise install
 mise run check        # cargo fmt --check, clippy and tests
 mise run sim          # run the greeter on the desktop simulator
+mise run screenshots  # render greeter/countdown frames to target/screenshots
 mise run build:armv6  # release binary for armv6/armv7 (Pi Zero, armhf)
 mise run deploy       # provision the Pi over SSH with Ansible
 ```

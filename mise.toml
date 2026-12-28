@@ -21,3 +21,7 @@ run = "bash scripts/deploy.sh"
 [tasks.sim]
 description = "Run the application in the desktop simulator"
 run = "cargo run --features simulator -- greeter"
+
+[tasks.screenshots]
+description = "Render greeter and countdown preview frames to target/screenshots"
+run = "cargo test export_screenshots -- --ignored"

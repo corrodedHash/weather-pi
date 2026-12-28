@@ -16,6 +16,8 @@ mod config;
 mod delay;
 mod display;
 mod effects;
+#[cfg(test)]
+mod screenshots;
 
 use std::process::ExitCode;
 

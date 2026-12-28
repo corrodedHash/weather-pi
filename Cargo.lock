@@ -867,6 +867,7 @@ dependencies = [
  "embedded-graphics-simulator",
  "embedded-hal 1.0.0",
  "epd-waveshare",
+ "png",
  "rand",
  "rppal",
  "serde",
