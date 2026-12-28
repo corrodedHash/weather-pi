@@ -41,7 +41,7 @@ where
 
     fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
     where
-        I: IntoIterator<Item = embedded_graphics::Pixel<Self::Color>>,
+        I: IntoIterator<Item = Pixel<Self::Color>>,
     {
         self.display
             .draw_iter(pixels.into_iter().filter_map(|x| (self.mapping)(x)))
