@@ -8,16 +8,16 @@ description = "Program to interact with a RPi Zero containing a EPD Waveshare E-
 keywords = ["Raspberry", "EPD Waveshare"]
 categories = ["embedded"]
 
+[features]
+default = []
+simulator = ["dep:embedded-graphics-simulator"]
+
 [dependencies]
 chrono = { version = "0.4.40", default-features = false, features = ["alloc", "clock", "now", "std"] }
 config = { version = "0.15.11", default-features = false, features = ["toml"] }
-eg-seven-segment = "0.2.0"
-embedded-dht-rs = { version = "0.4.0", features = ["dht22"] }
 embedded-graphics = "0.8.1"
 embedded-hal = "1.0.0"
-embedded-text = "0.7.2"
 epd-waveshare = "0.6.0"
-libc = "0.2.169"
 rand = "0.9.0"
 rppal = { version = "0.22.1", features = ["hal"] }
 serde = "1.0.219"
@@ -28,4 +28,16 @@ tracing-subscriber = "0.3.19"
 u8g2-fonts = { version = "0.6.0", features = ["embedded_graphics_textstyle"] }
 
 [target.'cfg(target_arch = "x86_64")'.dependencies]
-embedded-graphics-simulator = "0.7.0"
+embedded-graphics-simulator = { version = "0.7.0", optional = true }
+
+[lints.rust]
+unsafe_code = "forbid"
+unused_features = "deny"
+unused_qualifications = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+cargo = { level = "deny", priority = -1 }
+nursery = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+multiple_crate_versions = "allow"

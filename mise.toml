@@ -8,7 +8,7 @@
 
 [tasks.check]
 description = "Format, lint and test the application"
-run = "cargo fmt --check && cargo clippy --all-targets && cargo test --all-targets"
+run = "cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo clippy --all-targets --all-features -- -D warnings && cargo test --all-targets"
 
 [tasks."build:armv6"]
 description = "Build the release binary for armv6/armv7 (Raspberry Pi Zero, armhf)"
@@ -20,4 +20,4 @@ run = "bash scripts/deploy.sh"
 
 [tasks.sim]
 description = "Run the application in the desktop simulator"
-run = "cargo run -- greeter"
+run = "cargo run --features simulator -- greeter"

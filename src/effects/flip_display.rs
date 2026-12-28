@@ -8,7 +8,7 @@ use super::filter_map_display::FilterMapDisplay;
 pub fn make_flip_display<D: DrawTarget>(
     display: &'_ mut D,
 ) -> impl DrawTarget<Color = D::Color, Error = D::Error> {
-    let w = display.bounding_box().size.width as i32;
+    let w = display.bounding_box().size.width.cast_signed();
     FilterMapDisplay::new(display, move |x| {
         Some(Pixel(
             Point {

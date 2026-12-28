@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use config::{Config, File};
+use serde::de::DeserializeOwned;
 
 /// Canonical configuration directory for this release.
 pub const CANONICAL_DIR: &str = "/etc/weather-pi";
@@ -12,6 +13,11 @@ pub const LEGACY_DIR: &str = "/etc/skyscreen";
 /// directory with a deprecation warning.
 pub fn load(name: &str) -> Result<Config, config::ConfigError> {
     load_from(name, Path::new(CANONICAL_DIR), Path::new(LEGACY_DIR))
+}
+
+/// Loads and deserializes `<name>.toml` for an app.
+pub fn load_into<T: DeserializeOwned>(name: &str) -> Result<T, config::ConfigError> {
+    load(name)?.try_deserialize()
 }
 
 fn load_from(

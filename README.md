@@ -6,8 +6,10 @@ application watches the local network and draws the result on the panel.
 ## Requirements
 
 - [mise](https://mise.jdx.dev/) for the task runner, `cross` and Ansible.
-- [rustup](https://rustup.rs/). `rust-toolchain.toml` pins the nightly the code
-  needs; the first build downloads it automatically.
+- [rustup](https://rustup.rs/). `rust-toolchain.toml` pins the toolchain; the
+  first build downloads it automatically.
+- SDL2 development libraries (`libsdl2-dev` or equivalent) for the desktop
+  simulator. Tests and the default build do not need SDL2.
 - Docker or Podman for `cross` when building the armhf binary.
 - A Raspberry Pi running Raspberry Pi OS (32-bit) with WiFi and SSH already
   configured, for example through Raspberry Pi Imager's OS customisation.

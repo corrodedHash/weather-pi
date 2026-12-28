@@ -1,7 +1,13 @@
-use crate::effects::noop_display::NoopDisplay;
+use core::convert::Infallible;
+
 use embedded_graphics::pixelcolor::BinaryColor;
 use embedded_graphics_simulator::{
     BinaryColorTheme, OutputSettingsBuilder, SimulatorDisplay, Window,
+};
+
+use crate::{
+    display::{Display, RefreshMode},
+    effects::noop_display::NoopDisplay,
 };
 
 pub struct MyDisplay {
@@ -20,35 +26,24 @@ impl MyDisplay {
         let settings = OutputSettingsBuilder::new()
             .theme(BinaryColorTheme::OledBlue)
             .build();
-        let window = Window::new("Digital clock", &settings);
+        let window = Window::new("weather-pi", &settings);
         let display =
             SimulatorDisplay::<BinaryColor>::new(embedded_graphics::prelude::Size::new(250, 122));
 
         Self { window, display }
     }
+}
 
-    #[allow(
-        unused_variables,
-        clippy::unused_self,
-        clippy::needless_pass_by_ref_mut
-    )]
-    pub const fn set_refresh(&mut self, mode: epd_waveshare::prelude::RefreshLut) {}
+impl Display for MyDisplay {
+    fn set_refresh(&mut self, _mode: RefreshMode) {}
 
-    pub const fn get_display(&'_ mut self) -> NoopDisplay<'_, SimulatorDisplay<BinaryColor>> {
+    fn target(
+        &mut self,
+    ) -> impl embedded_graphics::prelude::DrawTarget<Color = BinaryColor, Error = Infallible> {
         NoopDisplay::new(&mut self.display)
     }
 
-    pub fn update_and_display_frame(&mut self) {
+    fn present(&mut self) {
         self.window.update(&self.display);
-        // if self
-        //     .window
-        //     .events()
-        //     .inspect(|x| {
-        //         dbg!(x);
-        //     })
-        //     .any(|event| event == embedded_graphics_simulator::SimulatorEvent::Quit)
-        // {
-        //     panic!("Exit please");
-        // }
     }
 }

@@ -1,8 +1,10 @@
 use std::{
+    convert::Infallible,
+    io,
     net::Ipv4Addr,
-    path::{Path, PathBuf},
-    process::Child,
-    thread::JoinHandle,
+    process::{Child, Command, Stdio},
+    sync::mpsc::{Receiver, RecvTimeoutError, SyncSender},
+    thread::{self, JoinHandle},
     time::Duration,
 };
 
@@ -10,201 +12,392 @@ use embedded_graphics::{
     draw_target::DrawTarget,
     image::Image,
     pixelcolor::BinaryColor,
-    prelude::{Dimensions, Drawable, Point},
+    prelude::{Drawable, Point},
 };
 
 use crate::{
-    display,
+    apps::{AppConfig, AppError},
+    display::{Display, RefreshMode},
     effects::{alpha_display::make_alpha_display, hash_display::make_hash_display},
 };
 
-pub fn building_image(v: &mut display::MyDisplay, heart_bmp_path: &Path, steps: u64) {
-    let heart_bmp_data = match std::fs::read(heart_bmp_path) {
-        Ok(data) => data,
-        Err(e) => {
-            tracing::error!("Path: {}", heart_bmp_path.display());
-            panic!("{e:#?}");
-        }
-    };
-    let seed = rand::random::<u64>();
-    let heart_bmp = tinybmp::Bmp::<'_, BinaryColor>::from_slice(&heart_bmp_data).unwrap();
+/// Number of identical failed/successful pings before a state change is
+/// reported, after the initial state has been established.
+const DEBOUNCE_THRESHOLD: u8 = 5;
+/// How long to sleep between polling `ping` children.
+const PING_POLL_INTERVAL: Duration = Duration::from_millis(300);
+/// How long to pause before retrying after failing to spawn `ping`.
+const PING_SPAWN_RETRY_DELAY: Duration = Duration::from_secs(120);
+/// How long to batch simultaneous network events.
+const EVENT_BATCH_TIMEOUT: Duration = Duration::from_millis(300);
 
-    let heart_image = Image::new(&heart_bmp, Point::zero());
-
-    v.set_refresh(epd_waveshare::prelude::RefreshLut::Quick);
-    for i in 1u64..=steps {
-        {
-            let mut c = v.get_display();
-            let mut f = make_alpha_display(&mut c, BinaryColor::Off);
-            let mut d = make_hash_display(&mut f, seed, (u64::MAX / steps) * i);
-            heart_image.draw(&mut d).unwrap();
-        }
-
-        v.update_and_display_frame();
-    }
-    {
-        let mut c = v.get_display();
-        let mut f = make_alpha_display(&mut c, BinaryColor::Off);
-        heart_image.draw(&mut f).unwrap();
-    }
-
-    v.update_and_display_frame();
+/// Configuration for the greeter app (`greeter.toml`).
+#[derive(Debug, Default, serde_derive::Deserialize, PartialEq, Eq)]
+pub struct GreeterConfig {
+    /// Addresses watched with `ping`.
+    pub watched_ips: Vec<Ipv4Addr>,
+    /// Path to the bitmap revealed when a watched address appears.
+    pub heart_bmp_path: String,
+    /// Number of reveal animation steps.
+    pub steps: u64,
 }
 
+impl GreeterConfig {
+    /// Desktop simulator defaults so `mise run sim` works without `/etc`.
+    #[cfg(any(all(target_arch = "x86_64", feature = "simulator"), test))]
+    #[must_use]
+    pub fn simulator_default() -> Self {
+        Self {
+            watched_ips: vec![Ipv4Addr::new(192, 168, 178, 29)],
+            heart_bmp_path: "./assets/heart_full.bmp".to_owned(),
+            steps: 10,
+        }
+    }
+}
+
+impl AppConfig for GreeterConfig {
+    #[cfg(all(target_arch = "x86_64", feature = "simulator"))]
+    fn simulator_default() -> Self {
+        Self::simulator_default()
+    }
+
+    fn validate(&self) -> Result<(), AppError> {
+        if self.watched_ips.is_empty() {
+            return Err("greeter config `watched_ips` must not be empty".into());
+        }
+        if self.steps == 0 {
+            return Err("greeter config `steps` must be greater than zero".into());
+        }
+        Ok(())
+    }
+}
+
+/// Transition reported by the network watchdog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum NetworkEventType {
+pub enum NetworkEventType {
+    /// The address became reachable.
     Connected,
+    /// The address stopped responding.
     Left,
 }
-#[derive(Debug, Clone)]
-struct NetworkEvent {
-    ip: std::net::Ipv4Addr,
-    ev: NetworkEventType,
+
+/// A reachability change for one watched address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NetworkEvent {
+    /// Watched address.
+    pub ip: Ipv4Addr,
+    /// What happened to it.
+    pub ev: NetworkEventType,
 }
 
-fn watchdog(
-    channel: std::sync::mpsc::SyncSender<NetworkEvent>,
-    ips: &[std::net::Ipv4Addr],
-) -> JoinHandle<()> {
+/// In-memory state machine for currently connected addresses.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct GreeterState {
+    connected_ips: Vec<Ipv4Addr>,
+}
+
+impl GreeterState {
+    /// Addresses currently considered connected.
+    #[must_use]
+    pub fn connected_ips(&self) -> &[Ipv4Addr] {
+        &self.connected_ips
+    }
+
+    /// Applies an event and returns whether the visible state changed.
+    pub fn handle_event(&mut self, event: NetworkEvent) -> bool {
+        match event.ev {
+            NetworkEventType::Connected => {
+                if self.connected_ips.contains(&event.ip) {
+                    return false;
+                }
+                self.connected_ips.push(event.ip);
+                true
+            }
+            NetworkEventType::Left => {
+                if self.connected_ips.contains(&event.ip) {
+                    self.connected_ips.retain(|ip| *ip != event.ip);
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+    }
+}
+
+/// Per-address debounce state.
+#[derive(Debug)]
+struct PingEntry {
+    ip: Ipv4Addr,
+    last_sent: Option<bool>,
+    debounce_count: u8,
+}
+
+/// Converts per-ping results into debounced network events.
+#[derive(Debug)]
+struct PingDebouncer {
+    entries: Vec<PingEntry>,
+}
+
+impl PingDebouncer {
+    fn new(ips: &[Ipv4Addr]) -> Self {
+        Self {
+            entries: ips
+                .iter()
+                .copied()
+                .map(|ip| PingEntry {
+                    ip,
+                    last_sent: None,
+                    debounce_count: 0,
+                })
+                .collect(),
+        }
+    }
+
+    fn observe(&mut self, index: usize, reachable: bool) -> Option<NetworkEvent> {
+        let entry = self.entries.get_mut(index)?;
+        let send_event = match entry.last_sent {
+            None => true,
+            Some(previous) if previous == reachable => {
+                entry.debounce_count = 0;
+                false
+            }
+            Some(_) => {
+                entry.debounce_count = entry.debounce_count.saturating_add(1);
+                if entry.debounce_count > DEBOUNCE_THRESHOLD {
+                    entry.debounce_count = 0;
+                    true
+                } else {
+                    false
+                }
+            }
+        };
+
+        if send_event {
+            entry.last_sent = Some(reachable);
+            Some(NetworkEvent {
+                ip: entry.ip,
+                ev: if reachable {
+                    NetworkEventType::Connected
+                } else {
+                    NetworkEventType::Left
+                },
+            })
+        } else {
+            None
+        }
+    }
+}
+
+/// Spawns the background ping thread and returns its handle.
+///
+/// Events are sent through `channel`; dropping the receiver stops the thread
+/// on its next send.
+pub fn spawn_watchdog(
+    channel: SyncSender<NetworkEvent>,
+    ips: &[Ipv4Addr],
+) -> io::Result<JoinHandle<()>> {
+    if ips.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "watched_ips must not be empty",
+        ));
+    }
+
     let mut ping_commands = ips
         .iter()
-        .map(|x| {
-            let mut c = std::process::Command::new("ping");
-            c.arg("-c1")
+        .map(|ip| {
+            let mut command = Command::new("ping");
+            command
+                .arg("-c1")
                 .arg("-W0.2")
-                .arg(x.to_string())
-                .stdout(std::process::Stdio::piped());
-            c
+                .arg(ip.to_string())
+                .stdout(Stdio::piped());
+            command
         })
         .collect::<Vec<_>>();
-    let mut last_sent_events: Vec<Option<bool>> = ips.iter().map(|_| None).collect::<Vec<_>>();
-    let mut debounces = ips.iter().map(|_| 0u8).collect::<Vec<_>>();
-    let ips = ips.to_vec();
-    std::thread::spawn(move || {
-        loop {
-            let mut v = match ping_commands
-                .iter_mut()
-                .map(std::process::Command::spawn)
-                .collect::<std::io::Result<Vec<Child>>>()
-            {
-                Ok(r) => r,
-                Err(e) => {
-                    tracing::error!("Could not start ping command: {e}");
-                    tracing::error!("Sleeping for 120 seconds");
-                    std::thread::sleep(Duration::from_secs(120));
-                    continue;
-                }
-            };
+    let mut debouncer = PingDebouncer::new(ips);
 
-            let mut wait_count = 0;
-            while v
-                .iter_mut()
-                .any(|c| c.try_wait().is_ok_and(|v| v.is_none()))
-            {
-                if wait_count > 0 {
-                    tracing::info!("Waiting for pings #{wait_count}");
-                }
-                wait_count += 1;
-                std::thread::sleep(Duration::from_millis(300));
-            }
-            for (index, mut c) in v.into_iter().enumerate() {
-                let last_sent_event = last_sent_events.get_mut(index).unwrap();
-                let debounce_count = debounces.get_mut(index).unwrap();
-                let result = match c.wait() {
-                    Ok(e) => e,
-                    Err(err) => {
-                        tracing::error!("Error running ping command to {}: {err}", ips[index]);
-                        return;
+    thread::Builder::new()
+        .name("ping-watchdog".to_owned())
+        .spawn(move || {
+            loop {
+                let mut children = match ping_commands
+                    .iter_mut()
+                    .map(Command::spawn)
+                    .collect::<io::Result<Vec<Child>>>()
+                {
+                    Ok(children) => children,
+                    Err(error) => {
+                        tracing::error!("Could not start ping command: {error}");
+                        tracing::error!("Sleeping for 120 seconds");
+                        thread::sleep(PING_SPAWN_RETRY_DELAY);
+                        continue;
                     }
                 };
-                let r = result.success();
-                let send_event: bool = last_sent_event.is_none_or(|l| {
-                    if l == r {
-                        *debounce_count = 0;
-                        false
-                    } else {
-                        *debounce_count += 1;
-                        if *debounce_count > 5 {
-                            *debounce_count = 0;
-                            true
-                        } else {
-                            false
-                        }
+
+                let mut wait_count = 0;
+                while children
+                    .iter_mut()
+                    .any(|child| child.try_wait().is_ok_and(|status| status.is_none()))
+                {
+                    if wait_count > 0 {
+                        tracing::info!("Waiting for pings #{wait_count}");
                     }
-                });
-                if send_event {
-                    let event = NetworkEvent {
-                        ip: *ips.get(index).unwrap(),
-                        ev: if r {
-                            NetworkEventType::Connected
-                        } else {
-                            NetworkEventType::Left
-                        },
+                    wait_count += 1;
+                    thread::sleep(PING_POLL_INTERVAL);
+                }
+
+                for (index, mut child) in children.into_iter().enumerate() {
+                    let status = match child.wait() {
+                        Ok(status) => status,
+                        Err(error) => {
+                            tracing::error!("Error running ping command: {error}");
+                            return;
+                        }
                     };
-                    tracing::debug!("{:#?}", event);
+                    let Some(event) = debouncer.observe(index, status.success()) else {
+                        continue;
+                    };
+                    tracing::debug!("{event:#?}");
                     if channel.send(event).is_err() {
                         tracing::error!("Channel closed, thread returning");
                         return;
                     }
-                    *last_sent_event = Some(r);
                 }
             }
-        }
-    })
+        })
 }
 
-#[derive(Debug, Default, serde_derive::Deserialize, PartialEq, Eq)]
-struct GreeterConfig {
-    watched_ips: Vec<Ipv4Addr>,
-    heart_bmp_path: String,
+/// Clears the frame and publishes it.
+fn clear_frame<D: Display>(display: &mut D) -> Result<(), AppError> {
+    display.set_refresh(RefreshMode::Full);
+    {
+        let mut target = display.target();
+        target.clear(BinaryColor::Off)?;
+    }
+    display.present();
+    Ok(())
+}
+
+/// Draws the greeting text onto any draw target.
+pub fn render_greeting<D: DrawTarget<Color = BinaryColor, Error = Infallible>>(
+    target: &mut D,
+) -> Result<(), AppError> {
+    target.clear(BinaryColor::Off)?;
+    let font = u8g2_fonts::FontRenderer::new::<u8g2_fonts::fonts::u8g2_font_fub25_tr>();
+    let text_position = target.bounding_box().center();
+    font.render_aligned(
+        "Hallo\nKim!",
+        text_position,
+        u8g2_fonts::types::VerticalPosition::Center,
+        u8g2_fonts::types::HorizontalAlignment::Center,
+        u8g2_fonts::types::FontColor::Transparent(BinaryColor::On),
+        target,
+    )?;
+    Ok(())
+}
+
+/// Draws one debounced reveal step of the heart bitmap.
+pub fn render_reveal_step<D: DrawTarget<Color = BinaryColor, Error = Infallible>>(
+    target: &mut D,
+    bitmap: &tinybmp::Bmp<'_, BinaryColor>,
+    seed: u64,
+    threshold: u64,
+) -> Result<(), AppError> {
+    let image = Image::new(bitmap, Point::zero());
+    let mut alpha = make_alpha_display(target, BinaryColor::Off);
+    let mut hashed = make_hash_display(&mut alpha, seed, threshold);
+    image.draw(&mut hashed)?;
+    Ok(())
+}
+
+/// Draws the fully revealed heart bitmap.
+pub fn render_full_heart<D: DrawTarget<Color = BinaryColor, Error = Infallible>>(
+    target: &mut D,
+    bitmap: &tinybmp::Bmp<'_, BinaryColor>,
+) -> Result<(), AppError> {
+    let image = Image::new(bitmap, Point::zero());
+    let mut alpha = make_alpha_display(target, BinaryColor::Off);
+    image.draw(&mut alpha)?;
+    Ok(())
+}
+
+fn apply_event(state: &mut GreeterState, event: NetworkEvent) -> bool {
+    if event.ev == NetworkEventType::Connected && state.connected_ips().contains(&event.ip) {
+        tracing::warn!("IP {} entered twice", event.ip);
+    }
+    state.handle_event(event)
+}
+
+fn render_state<D: Display>(
+    display: &mut D,
+    state: &GreeterState,
+    bitmap: &tinybmp::Bmp<'_, BinaryColor>,
+    seed: u64,
     steps: u64,
+) -> Result<(), AppError> {
+    if state.connected_ips().is_empty() {
+        clear_frame(display)?;
+        return Ok(());
+    }
+    if state.connected_ips().len() != 1 {
+        return Ok(());
+    }
+
+    clear_frame(display)?;
+    {
+        let mut target = display.target();
+        render_greeting(&mut target)?;
+    }
+    display.present();
+
+    display.set_refresh(RefreshMode::Quick);
+    for step in 1..=steps {
+        {
+            let mut target = display.target();
+            render_reveal_step(&mut target, bitmap, seed, (u64::MAX / steps) * step)?;
+        }
+        display.present();
+    }
+    {
+        let mut target = display.target();
+        render_full_heart(&mut target, bitmap)?;
+    }
+    display.present();
+    Ok(())
 }
 
-pub fn greeter() {
-    let app: GreeterConfig = if cfg!(target_arch = "x86_64") {
-        GreeterConfig {
-            watched_ips: vec!["192.168.178.29".parse().unwrap()],
-            heart_bmp_path: "./assets/heart_full.bmp".to_owned(),
-            steps: 10,
-        }
-    } else {
-        crate::config::load("greeter")
-            .unwrap()
-            .try_deserialize()
-            .unwrap()
-    };
-    tracing::info!("{:#?}", &app);
-    let heart_bpm_path = PathBuf::from(app.heart_bmp_path);
+/// Runs the greeter forever, consuming network events from `events`.
+pub fn run<D: Display>(
+    display: &mut D,
+    config: &GreeterConfig,
+    events: &Receiver<NetworkEvent>,
+) -> Result<(), AppError> {
+    config.validate()?;
 
-    let (chan_in, chan_out) = std::sync::mpsc::sync_channel(20);
+    let bitmap_data = std::fs::read(&config.heart_bmp_path)?;
+    let bitmap = tinybmp::Bmp::<BinaryColor>::from_slice(&bitmap_data).map_err(|error| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("invalid bitmap: {error:?}"),
+        )
+    })?;
+    let seed = rand::random::<u64>();
 
-    let _w = watchdog(chan_in, &app.watched_ips);
-
-    let mut v = display::MyDisplay::default();
-
-    v.get_display().clear(BinaryColor::Off).unwrap();
-    v.update_and_display_frame();
-    let mut connected_ips = vec![];
+    clear_frame(display)?;
+    let mut state = GreeterState::default();
     loop {
-        let mut changes_made = false;
+        let first = events.recv()?;
+        let mut changes_made = apply_event(&mut state, first);
 
-        if let Ok(x) = chan_out.recv() {
-            changes_made |= handle_event(&mut connected_ips, &x);
-        } else {
-            tracing::error!("Channel closed, program exiting");
-            return;
-        }
-
-        // Siphon out simultaneous network events
+        // Siphon out simultaneous network events.
         loop {
-            match chan_out.recv_timeout(Duration::from_secs_f64(0.3)) {
-                Ok(x) => {
-                    changes_made |= handle_event(&mut connected_ips, &x);
-                }
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                    tracing::error!("Channel closed, program exiting");
-                    return;
+            match events.recv_timeout(EVENT_BATCH_TIMEOUT) {
+                Ok(event) => changes_made |= apply_event(&mut state, event),
+                Err(RecvTimeoutError::Timeout) => break,
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err("network event channel closed".into());
                 }
             }
         }
@@ -212,80 +405,30 @@ pub fn greeter() {
             continue;
         }
 
-        if connected_ips.is_empty() {
-            v.get_display().clear(BinaryColor::Off).unwrap();
-            v.set_refresh(epd_waveshare::prelude::RefreshLut::Full);
-            v.update_and_display_frame();
-        } else {
-            if connected_ips.len() != 1 {
-                continue;
-            }
-            let font = u8g2_fonts::FontRenderer::new::<u8g2_fonts::fonts::u8g2_font_fub25_tr>();
-            let text = "Hallo\nKim!";
-            let text_position = v.get_display().bounding_box().center();
-
-            v.get_display().clear(BinaryColor::Off).unwrap();
-            v.set_refresh(epd_waveshare::prelude::RefreshLut::Full);
-            v.update_and_display_frame();
-
-            font.render_aligned(
-                text,
-                text_position,
-                u8g2_fonts::types::VerticalPosition::Center,
-                u8g2_fonts::types::HorizontalAlignment::Center,
-                u8g2_fonts::types::FontColor::Transparent(BinaryColor::On),
-                &mut v.get_display(),
-            )
-            .unwrap();
-
-            // let tiny_font =
-            //     u8g2_fonts::FontRenderer::new::<u8g2_fonts::fonts::u8g2_font_fub11_tr>();
-            // let ip_position = v.get_display().bounding_box().bottom_right().unwrap();
-            // tiny_font
-            //     .render_aligned(
-            //         connected_ips
-            //             .iter()
-            //             .map(std::string::ToString::to_string)
-            //             .intersperse("\n".to_owned())
-            //             .collect::<String>()
-            //             .as_str(),
-            //         ip_position,
-            //         u8g2_fonts::types::VerticalPosition::Bottom,
-            //         u8g2_fonts::types::HorizontalAlignment::Right,
-            //         u8g2_fonts::types::FontColor::Transparent(BinaryColor::On),
-            //         &mut v.get_display(),
-            //     )
-            //     .unwrap();
-
-            v.update_and_display_frame();
-            building_image(&mut v, &heart_bpm_path, app.steps);
-        }
-    }
-}
-
-fn handle_event(connected_ips: &mut Vec<Ipv4Addr>, x: &NetworkEvent) -> bool {
-    match x.ev {
-        NetworkEventType::Connected => {
-            if connected_ips.contains(&x.ip) {
-                tracing::warn!("IP {} entered twice", x.ip);
-                return false;
-            }
-            connected_ips.push(x.ip);
-            true
-        }
-        NetworkEventType::Left => {
-            if connected_ips.contains(&x.ip) {
-                connected_ips.retain(|v| v != &x.ip);
-                return true;
-            }
-            false
-        }
+        render_state(display, &state, &bitmap, seed, config.steps)?;
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::GreeterConfig;
+    use std::net::Ipv4Addr;
+
+    use super::{
+        GreeterConfig, GreeterState, NetworkEvent, NetworkEventType, PingDebouncer,
+        render_full_heart, render_greeting, render_reveal_step, render_state, spawn_watchdog,
+    };
+    use crate::{
+        apps::AppConfig,
+        display::{RefreshMode, test_support::MockDisplay},
+    };
+
+    fn ip(last: u8) -> Ipv4Addr {
+        Ipv4Addr::new(192, 168, 178, last)
+    }
+
+    fn test_bitmap() -> tinybmp::Bmp<'static, embedded_graphics::pixelcolor::BinaryColor> {
+        tinybmp::Bmp::from_slice(include_bytes!("../../assets/heart_full.bmp")).unwrap()
+    }
 
     #[test]
     fn sample_config_parses() {
@@ -301,6 +444,144 @@ mod tests {
 
         assert_eq!(config.watched_ips.len(), 1);
         assert!(config.steps > 0);
-        assert!(!config.heart_bmp_path.is_empty());
+        assert_ne!(config.heart_bmp_path, "");
+    }
+
+    #[test]
+    fn simulator_default_is_usable() {
+        let config = GreeterConfig::simulator_default();
+        assert_eq!(config.watched_ips.len(), 1);
+        assert!(config.steps > 0);
+        assert_ne!(config.heart_bmp_path, "");
+    }
+
+    #[test]
+    fn state_tracks_connect_and_leave_events() {
+        let mut state = GreeterState::default();
+        let connected = NetworkEvent {
+            ip: ip(10),
+            ev: NetworkEventType::Connected,
+        };
+        assert!(state.handle_event(connected));
+        assert!(!state.handle_event(connected));
+        assert_eq!(state.connected_ips(), &[ip(10)]);
+
+        let left = NetworkEvent {
+            ip: ip(10),
+            ev: NetworkEventType::Left,
+        };
+        assert!(state.handle_event(left));
+        assert!(!state.handle_event(left));
+        assert_eq!(state.connected_ips().len(), 0);
+    }
+
+    #[test]
+    fn debouncer_sends_initial_and_sustained_changes_only() {
+        let ips = [ip(10)];
+        let mut debouncer = PingDebouncer::new(&ips);
+
+        assert_eq!(
+            debouncer.observe(0, true),
+            Some(NetworkEvent {
+                ip: ip(10),
+                ev: NetworkEventType::Connected,
+            })
+        );
+        assert_eq!(debouncer.observe(0, true), None);
+
+        for _ in 0..5 {
+            assert_eq!(debouncer.observe(0, false), None);
+        }
+        assert_eq!(
+            debouncer.observe(0, false),
+            Some(NetworkEvent {
+                ip: ip(10),
+                ev: NetworkEventType::Left,
+            })
+        );
+    }
+
+    #[test]
+    fn renders_greeting_to_a_draw_target() {
+        let mut display = MockDisplay::new(250, 122);
+        render_greeting(&mut display).unwrap();
+        assert!(display.lit_pixels() > 0);
+    }
+
+    #[test]
+    fn reveal_steps_are_progressive() {
+        let bitmap = test_bitmap();
+
+        let mut partial = MockDisplay::new(250, 122);
+        render_reveal_step(&mut partial, &bitmap, 7, u64::MAX / 4).unwrap();
+        let mut full = MockDisplay::new(250, 122);
+        render_full_heart(&mut full, &bitmap).unwrap();
+
+        assert!(partial.lit_pixels() > 0);
+        assert!(partial.lit_pixels() <= full.lit_pixels());
+    }
+
+    #[test]
+    fn validates_config() {
+        assert!(GreeterConfig::simulator_default().validate().is_ok());
+
+        let empty_ips = GreeterConfig {
+            watched_ips: Vec::new(),
+            ..GreeterConfig::simulator_default()
+        };
+        assert!(empty_ips.validate().is_err());
+
+        let zero_steps = GreeterConfig {
+            steps: 0,
+            ..GreeterConfig::simulator_default()
+        };
+        assert!(zero_steps.validate().is_err());
+    }
+
+    #[test]
+    fn watchdog_rejects_empty_ip_list() {
+        let (sender, _receiver) = std::sync::mpsc::sync_channel(1);
+        assert!(spawn_watchdog(sender, &[]).is_err());
+    }
+
+    #[test]
+    fn empty_state_clears_and_presents() {
+        let mut display = MockDisplay::new(250, 122);
+        let bitmap = test_bitmap();
+        render_state(&mut display, &GreeterState::default(), &bitmap, 7, 2).unwrap();
+        assert_eq!(display.presents(), 1);
+        assert_eq!(display.refresh(), RefreshMode::Full);
+        assert_eq!(display.lit_pixels(), 0);
+    }
+
+    #[test]
+    fn connected_state_draws_greeting_and_animation() {
+        let mut state = GreeterState::default();
+        assert!(state.handle_event(NetworkEvent {
+            ip: ip(10),
+            ev: NetworkEventType::Connected,
+        }));
+        let mut display = MockDisplay::new(250, 122);
+        let bitmap = test_bitmap();
+        render_state(&mut display, &state, &bitmap, 7, 2).unwrap();
+        assert_eq!(display.presents(), 5);
+        assert_eq!(display.refresh(), RefreshMode::Quick);
+        assert!(display.lit_pixels() > 0);
+    }
+
+    #[test]
+    fn multiple_connected_ips_skip_rendering() {
+        let mut state = GreeterState::default();
+        for last in [10, 11] {
+            assert!(state.handle_event(NetworkEvent {
+                ip: ip(last),
+                ev: NetworkEventType::Connected,
+            }));
+        }
+        let mut display = MockDisplay::new(250, 122);
+        let bitmap = test_bitmap();
+        render_state(&mut display, &state, &bitmap, 7, 2).unwrap();
+        assert_eq!(display.presents(), 0);
+        assert_eq!(display.lit_pixels(), 0);
     }
 }
