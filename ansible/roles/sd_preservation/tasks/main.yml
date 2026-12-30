@@ -1,0 +1,132 @@
+---
+- name: Gather service facts
+  ansible.builtin.service_facts:
+
+- name: Install zram-tools
+  ansible.builtin.apt:
+    name: zram-tools
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Configure zram swap
+  ansible.builtin.template:
+    src: zramswap.j2
+    dest: /etc/default/zramswap
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart zramswap
+
+- name: Enable and start zramswap
+  ansible.builtin.systemd:
+    name: zramswap.service
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Disable swap file service on the SD card
+  ansible.builtin.systemd:
+    name: dphys-swapfile.service
+    enabled: false
+    state: stopped
+  when: "'dphys-swapfile.service' in ansible_facts.services"
+
+- name: Create journald drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/journald.conf.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Configure volatile journald
+  ansible.builtin.template:
+    src: journald-sd.conf.j2
+    dest: /etc/systemd/journald.conf.d/10-weather-pi-sd.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart systemd-journald
+
+- name: Find ext4 root entry in /etc/fstab
+  ansible.builtin.command:
+    cmd: >-
+      awk '$2 == "/" && $3 == "ext4" { print; exit }'
+      {{ sd_preservation_fstab_path }}
+  register: sd_preservation_root_fstab
+  changed_when: false
+  failed_when: false
+
+- name: Require an ext4 root entry in /etc/fstab
+  ansible.builtin.assert:
+    that:
+      - sd_preservation_root_fstab.stdout | length > 0
+    fail_msg: >-
+      No ext4 entry for / found in {{ sd_preservation_fstab_path }};
+      refusing to guess root mount options.
+
+- name: Read root mount options
+  ansible.builtin.set_fact:
+    sd_preservation_root_fstab_options: "{{ sd_preservation_root_fstab.stdout.split()[3] }}"
+
+- name: Add noatime to root mount options
+  ansible.builtin.replace:
+    path: "{{ sd_preservation_fstab_path }}"
+    regexp: '^(\s*\S+\s+/\s+ext4\s+)(\S+)(.*)$'
+    replace: '\1\2,noatime\3'
+    backup: true
+  when: "'noatime' not in sd_preservation_root_fstab_options.split(',')"
+  notify: Remount root filesystem
+
+- name: Update commit interval on root mount options
+  ansible.builtin.replace:
+    path: "{{ sd_preservation_fstab_path }}"
+    regexp: '^(\s*\S+\s+/\s+ext4\s+[^\s]*?)commit=[^,\s]*'
+    replace: '\1commit={{ sd_preservation_root_commit_interval }}'
+    backup: true
+  when: "sd_preservation_root_fstab_options.split(',') | select('match', '^commit=') | list | length > 0"
+  notify: Remount root filesystem
+
+- name: Add commit interval to root mount options
+  ansible.builtin.replace:
+    path: "{{ sd_preservation_fstab_path }}"
+    regexp: '^(\s*\S+\s+/\s+ext4\s+)(\S+)(.*)$'
+    replace: '\1\2,commit={{ sd_preservation_root_commit_interval }}\3'
+    backup: true
+  when: "sd_preservation_root_fstab_options.split(',') | select('match', '^commit=') | list | length == 0"
+  notify: Remount root filesystem
+
+- name: Ensure /tmp is a tmpfs entry in /etc/fstab
+  ansible.builtin.lineinfile:
+    path: "{{ sd_preservation_fstab_path }}"
+    regexp: '^\s*\S+\s+/tmp\s+'
+    line: >-
+      tmpfs /tmp tmpfs
+      defaults,noatime,nosuid,nodev,mode=1777,size={{ sd_preservation_tmp_size }} 0 0
+    backup: true
+
+- name: Ensure /var/tmp is a tmpfs entry in /etc/fstab
+  ansible.builtin.lineinfile:
+    path: "{{ sd_preservation_fstab_path }}"
+    regexp: '^\s*\S+\s+/var/tmp\s+'
+    line: >-
+      tmpfs /var/tmp tmpfs
+      defaults,noatime,nosuid,nodev,mode=1777,size={{ sd_preservation_var_tmp_size }} 0 0
+    backup: true
+
+- name: Check whether tmpfs mounts are active
+  ansible.builtin.command:
+    cmd: "findmnt --noheadings --output FSTYPE --target {{ item }}"
+  loop:
+    - /tmp
+    - /var/tmp
+  register: sd_preservation_tmpfs_checks
+  changed_when: false
+  failed_when: false
+
+- name: Mount tmpfs entries from /etc/fstab
+  ansible.builtin.command:
+    cmd: "mount {{ item.item }}"
+  loop: "{{ sd_preservation_tmpfs_checks.results }}"
+  when: item.stdout | trim != 'tmpfs'

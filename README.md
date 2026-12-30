@@ -78,14 +78,20 @@ mise run deploy
 - `/etc/weather-pi/greeter.toml` and `/etc/weather-pi/countdown.toml`
 - `/usr/share/weather-pi/*.bmp`
 - `/etc/systemd/system/weather-pi.service`
-- `unattended-upgrades`, `/etc/apt/apt.conf.d/20auto-upgrades` and
-  `/etc/apt/apt.conf.d/52unattended-upgrades-local`, including a scheduled
-  automatic reboot at 02:00 when updates require one
+- `unattended-upgrades`, `/etc/apt/apt.conf.d/20auto-upgrades` (weekly
+  package-list refresh) and `/etc/apt/apt.conf.d/52unattended-upgrades-local`,
+  including a scheduled automatic reboot at 02:00 when updates require one
+- `zram-tools` zram swap (the SD-card `dphys-swapfile` swap service is disabled
+  when present), `/etc/default/zramswap`
+- `/etc/systemd/journald.conf.d/10-weather-pi-sd.conf` with a volatile, capped
+  journal
+- `/etc/fstab` root options `noatime,commit=600`, plus tmpfs entries for
+  `/tmp` and `/var/tmp`
 - `/etc/reverse-ssh/id_ed25519` (generated once if missing),
   `/etc/reverse-ssh/known_hosts` and `/etc/systemd/system/reverse-ssh.service`
 
 It enables and starts `weather-pi.service`, `reverse-ssh.service`,
-`apt-daily.timer` and `apt-daily-upgrade.timer`.
+`zramswap.service`, `apt-daily.timer` and `apt-daily-upgrade.timer`.
 
 The playbook prints the device's reverse SSH public key. If it is not enrolled
 on the VPS yet, add `/etc/reverse-ssh/id_ed25519.pub` (readable on the Pi with
