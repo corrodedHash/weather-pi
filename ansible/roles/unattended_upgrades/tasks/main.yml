@@ -13,7 +13,7 @@
     group: root
     mode: "0644"
     content: |
-      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Update-Package-Lists "{{ unattended_upgrades_update_package_lists_interval }}";
       APT::Periodic::Unattended-Upgrade "1";
 
 - name: Configure unattended-upgrades reboot policy

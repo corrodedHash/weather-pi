@@ -15,5 +15,6 @@
 
   roles:
     - unattended_upgrades
+    - sd_preservation
     - reverse_ssh
     - weather_pi

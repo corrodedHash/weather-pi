@@ -1,0 +1,9 @@
+---
+sd_preservation_fstab_path: /etc/fstab
+sd_preservation_root_commit_interval: 600
+sd_preservation_journal_runtime_max_use: 32M
+sd_preservation_zram_algorithm: zstd
+sd_preservation_zram_percent: 50
+sd_preservation_zram_priority: 100
+sd_preservation_tmp_size: 32M
+sd_preservation_var_tmp_size: 16M
