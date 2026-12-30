@@ -93,6 +93,13 @@ mise run deploy
 It enables and starts `weather-pi.service`, `reverse-ssh.service`,
 `zramswap.service`, `apt-daily.timer` and `apt-daily-upgrade.timer`.
 
+Roles are tagged with their role name. To provision the Pi before the reverse
+SSH tunnel is set up, skip that role:
+
+```sh
+mise run deploy --skip-tags reverse_ssh
+```
+
 The playbook prints the device's reverse SSH public key. If it is not enrolled
 on the VPS yet, add `/etc/reverse-ssh/id_ed25519.pub` (readable on the Pi with
 `sudo cat /etc/reverse-ssh/id_ed25519.pub`) to the forwarding account's

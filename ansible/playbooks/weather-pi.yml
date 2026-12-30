@@ -12,9 +12,19 @@
           DEBIAN_FRONTEND=noninteractive apt-get install -y python3
         fi
       changed_when: false
+      tags:
+        - always
 
   roles:
-    - unattended_upgrades
-    - sd_preservation
-    - reverse_ssh
-    - weather_pi
+    - role: unattended_upgrades
+      tags:
+        - unattended_upgrades
+    - role: sd_preservation
+      tags:
+        - sd_preservation
+    - role: reverse_ssh
+      tags:
+        - reverse_ssh
+    - role: weather_pi
+      tags:
+        - weather_pi
