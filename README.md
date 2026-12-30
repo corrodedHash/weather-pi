@@ -102,7 +102,7 @@ ssh weather-pi 'systemctl status weather-pi.service reverse-ssh.service'
 ssh weather-pi 'sudo journalctl -u reverse-ssh.service -n 50 --no-pager'
 ```
 
-The binary reports its version and target triple:
+The binary reports its version and target architecture:
 
 ```sh
 weather-pi --version

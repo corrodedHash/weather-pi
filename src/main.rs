@@ -23,8 +23,7 @@ use apps::{AppError, Command};
 use clock::SystemClock;
 use display::Display;
 
-const VERSION: &str = env!("WEATHER_PI_VERSION");
-const TARGET: &str = env!("WEATHER_PI_TARGET");
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn usage(program: &str) {
     eprintln!("Usage: {program} <command>");
@@ -109,7 +108,7 @@ fn main() -> ExitCode {
     };
 
     if matches!(argument.as_str(), "--version" | "-V") {
-        println!("weather-pi {VERSION} ({TARGET})");
+        println!("weather-pi {VERSION} ({})", std::env::consts::ARCH);
         return ExitCode::SUCCESS;
     }
 
