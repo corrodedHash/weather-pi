@@ -5,8 +5,23 @@ use embedded_graphics::{draw_target::DrawTarget, pixelcolor::BinaryColor};
 use crate::{
     apps::{AppConfig, AppError},
     display::{Display, RefreshMode},
-    homeassistant::Action,
 };
+
+/// Command sent to the counter app by an optional integration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CounterCommand {
+    /// Increment the displayed count.
+    Increment,
+}
+
+/// Source of commands for the counter app.
+#[derive(Debug, Clone, Copy)]
+pub enum CommandSource<'a> {
+    /// Commands arrive through an integration channel.
+    Channel(&'a Receiver<CounterCommand>),
+    /// No integration is enabled; render the initial value and stay idle.
+    Disabled,
+}
 
 /// Configuration for the counter app (`counter.toml`).
 #[derive(Debug, Default, serde_derive::Deserialize, PartialEq, Eq)]
@@ -92,14 +107,14 @@ pub fn render_frame<D: Display>(display: &mut D, count: u64) -> Result<(), AppEr
     Ok(())
 }
 
-/// Runs the counter forever, incrementing on each incoming action.
+/// Runs the counter forever, incrementing on each incoming command.
 ///
 /// Count changes are reported through `report` so the caller can publish them
 /// without the app depending on any external integration.
 pub fn run<D: Display, F: FnMut(u64)>(
     display: &mut D,
     config: &CounterConfig,
-    actions: &Receiver<Action>,
+    commands: CommandSource<'_>,
     mut report: F,
 ) -> Result<(), AppError> {
     config.validate()?;
@@ -109,8 +124,12 @@ pub fn run<D: Display, F: FnMut(u64)>(
     report(state.count());
 
     loop {
-        match actions.recv()? {
-            Action::IncrementCounter => {
+        let command = match commands {
+            CommandSource::Channel(receiver) => receiver.recv()?,
+            CommandSource::Disabled => wait_forever(),
+        };
+        match command {
+            CounterCommand::Increment => {
                 let count = state.increment();
                 display.set_refresh(RefreshMode::Quick);
                 render_frame(display, count)?;
@@ -120,15 +139,22 @@ pub fn run<D: Display, F: FnMut(u64)>(
     }
 }
 
+fn wait_forever() -> ! {
+    loop {
+        std::thread::park();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc;
 
-    use super::{CounterConfig, CounterState, render_count, render_frame, run};
+    use super::{
+        CommandSource, CounterCommand, CounterConfig, CounterState, render_count, render_frame, run,
+    };
     use crate::{
         apps::AppConfig,
         display::{RefreshMode, test_support::MockDisplay},
-        homeassistant::Action,
     };
 
     #[test]
@@ -180,8 +206,8 @@ mod tests {
     #[test]
     fn run_reports_initial_count_then_increments() {
         let (sender, receiver) = mpsc::channel();
-        sender.send(Action::IncrementCounter).unwrap();
-        sender.send(Action::IncrementCounter).unwrap();
+        sender.send(CounterCommand::Increment).unwrap();
+        sender.send(CounterCommand::Increment).unwrap();
         drop(sender);
 
         let mut display = MockDisplay::new(250, 122);
@@ -189,7 +215,7 @@ mod tests {
         let error = run(
             &mut display,
             &CounterConfig::default(),
-            &receiver,
+            CommandSource::Channel(&receiver),
             |count| {
                 reported.push(count);
             },

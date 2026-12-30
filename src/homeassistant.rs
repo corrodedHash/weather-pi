@@ -14,7 +14,7 @@ use rumqttc::{Client, Event, LastWill, MqttOptions, Packet, QoS, RecvTimeoutErro
 use serde_derive::Deserialize;
 use serde_json::{Value, json};
 
-use crate::apps::AppError;
+use crate::apps::{AppError, StateUpdate, counter::CounterCommand};
 
 const STATUS_ONLINE: &str = "online";
 const STATUS_OFFLINE: &str = "offline";
@@ -80,6 +80,12 @@ impl HomeAssistantConfig {
         }
         validate_topic_base("base_topic", &self.base_topic)?;
         validate_topic_base("discovery_prefix", &self.discovery_prefix)?;
+        if self.base_topic == self.discovery_prefix {
+            return Err(
+                "homeassistant config `base_topic` must differ from `discovery_prefix` to avoid colliding status topics"
+                    .into(),
+            );
+        }
         if self.client_id.trim().is_empty() {
             return Err("homeassistant config `client_id` must not be empty".into());
         }
@@ -131,20 +137,6 @@ pub struct Capabilities {
     pub counter: bool,
 }
 
-/// Actions Home Assistant can request from the running app.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Action {
-    /// Increment the counter app.
-    IncrementCounter,
-}
-
-/// State updates the running app sends to Home Assistant.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StateUpdate {
-    /// Current value of the counter.
-    Counter(u64),
-}
-
 /// Handle used by apps to publish state updates to Home Assistant.
 #[derive(Debug, Clone)]
 pub struct Bridge {
@@ -168,13 +160,20 @@ impl Bridge {
 pub fn spawn(
     config: HomeAssistantConfig,
     capabilities: Capabilities,
-    actions: Sender<Action>,
+    counter_commands: Option<Sender<CounterCommand>>,
 ) -> Result<Bridge, AppError> {
     config.validate()?;
     let (updates_tx, updates_rx) = std::sync::mpsc::channel();
     thread::Builder::new()
         .name("homeassistant-mqtt".to_owned())
-        .spawn(move || run(&config, capabilities, &actions, &updates_rx))?;
+        .spawn(move || {
+            run(
+                &config,
+                capabilities,
+                counter_commands.as_ref(),
+                &updates_rx,
+            );
+        })?;
     Ok(Bridge {
         updates: updates_tx,
     })
@@ -183,7 +182,7 @@ pub fn spawn(
 fn run(
     config: &HomeAssistantConfig,
     capabilities: Capabilities,
-    actions: &Sender<Action>,
+    counter_commands: Option<&Sender<CounterCommand>>,
     updates: &Receiver<StateUpdate>,
 ) {
     let status_topic = config.status_topic();
@@ -233,6 +232,14 @@ fn run(
             }
         };
 
+        // Drain app updates before handling the event so a ConnAck or HA birth
+        // republishes the latest counter value rather than a stale one.
+        match drain_updates(updates, &mut counter_state) {
+            UpdateDrain::Continue => {}
+            UpdateDrain::Dirty => counter_dirty = true,
+            UpdateDrain::Disconnected => break,
+        }
+
         match event {
             Some(Ok(Event::Incoming(Packet::ConnAck(_)))) => {
                 connected = true;
@@ -246,6 +253,7 @@ fn run(
                 subscribe(&client, &birth_topic, capabilities, &increment_topic);
                 publish_all(
                     &client,
+                    capabilities,
                     &discovery,
                     &status_topic,
                     &state_topic,
@@ -259,7 +267,7 @@ fn run(
                     &message,
                     config,
                     capabilities,
-                    actions,
+                    counter_commands,
                     &discovery,
                     counter_state,
                 );
@@ -272,15 +280,10 @@ fn run(
                     logged_error = true;
                 }
                 thread::sleep(reconnect_delay);
-                reconnect_delay = (reconnect_delay * 2).min(RECONNECT_MAX);
+                reconnect_delay = next_reconnect_delay(reconnect_delay);
             }
         }
 
-        match drain_updates(updates, &mut counter_state) {
-            UpdateDrain::Continue => {}
-            UpdateDrain::Dirty => counter_dirty = true,
-            UpdateDrain::Disconnected => break,
-        }
         if connected && counter_dirty {
             if let Some(count) = counter_state {
                 counter_dirty = !try_publish(&client, &state_topic, count.to_string(), true);
@@ -291,32 +294,71 @@ fn run(
     }
 }
 
+fn next_reconnect_delay(delay: Duration) -> Duration {
+    (delay * 2).min(RECONNECT_MAX)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum IncomingMessage {
+    HomeAssistantBirth,
+    IncrementCounter,
+    Ignore,
+}
+
+fn classify_message(
+    config: &HomeAssistantConfig,
+    capabilities: Capabilities,
+    topic: &str,
+    payload: &[u8],
+) -> IncomingMessage {
+    if topic == config.birth_topic().as_str() && payload == b"online" {
+        IncomingMessage::HomeAssistantBirth
+    } else if capabilities.counter
+        && topic == config.counter_increment_topic().as_str()
+        && payload == BUTTON_PRESS_PAYLOAD.as_bytes()
+    {
+        IncomingMessage::IncrementCounter
+    } else {
+        IncomingMessage::Ignore
+    }
+}
+
 fn handle_message(
     client: &Client,
     message: &rumqttc::Publish,
     config: &HomeAssistantConfig,
     capabilities: Capabilities,
-    actions: &Sender<Action>,
+    counter_commands: Option<&Sender<CounterCommand>>,
     discovery: &[(String, String)],
     counter_state: Option<u64>,
 ) {
-    if message.topic == config.birth_topic() {
-        if message.payload.as_ref() == b"online" {
+    match classify_message(
+        config,
+        capabilities,
+        &message.topic,
+        message.payload.as_ref(),
+    ) {
+        IncomingMessage::HomeAssistantBirth => {
             tracing::debug!("Home Assistant online; republishing discovery");
             publish_all(
                 client,
+                capabilities,
                 discovery,
                 &config.status_topic(),
                 &config.counter_state_topic(),
                 counter_state,
             );
         }
-    } else if capabilities.counter
-        && message.topic == config.counter_increment_topic()
-        && message.payload.as_ref() == BUTTON_PRESS_PAYLOAD.as_bytes()
-        && actions.send(Action::IncrementCounter).is_err()
-    {
-        tracing::warn!("Home Assistant action receiver stopped");
+        IncomingMessage::IncrementCounter => {
+            if let Some(commands) = counter_commands {
+                if commands.send(CounterCommand::Increment).is_err() {
+                    tracing::warn!("Counter command receiver stopped");
+                }
+            } else {
+                tracing::warn!("Home Assistant counter command received without a command channel");
+            }
+        }
+        IncomingMessage::Ignore => {}
     }
 }
 
@@ -364,6 +406,7 @@ fn subscribe(
 
 fn publish_all(
     client: &Client,
+    capabilities: Capabilities,
     discovery: &[(String, String)],
     status_topic: &str,
     state_topic: &str,
@@ -373,8 +416,13 @@ fn publish_all(
         let _ = try_publish(client, topic, payload.clone(), true);
     }
     let _ = try_publish(client, status_topic, STATUS_ONLINE, true);
-    if let Some(count) = counter_state {
-        let _ = try_publish(client, state_topic, count.to_string(), true);
+    if capabilities.counter {
+        if let Some(count) = counter_state {
+            let _ = try_publish(client, state_topic, count.to_string(), true);
+        }
+    } else {
+        // Clear retained counter state from a previous run of the counter app.
+        let _ = try_publish(client, state_topic, String::new(), true);
     }
 }
 
@@ -477,10 +525,12 @@ fn increment_button_payload(config: &HomeAssistantConfig) -> Value {
 #[cfg(test)]
 mod tests {
     use super::{
-        Capabilities, HomeAssistantConfig, UpdateDrain, discovery_messages, drain_updates,
+        Capabilities, HomeAssistantConfig, IncomingMessage, RECONNECT_MIN, UpdateDrain,
+        classify_message, discovery_messages, drain_updates, next_reconnect_delay,
     };
+    use crate::apps::StateUpdate;
     use serde_json::Value;
-    use std::sync::mpsc;
+    use std::{sync::mpsc, time::Duration};
 
     fn config() -> HomeAssistantConfig {
         HomeAssistantConfig {
@@ -550,9 +600,86 @@ mod tests {
         invalid.base_topic = "weather/+/status".to_owned();
         assert!(invalid.validate().is_err());
 
+        let mut invalid = valid.clone();
+        invalid.username = Some(String::new());
+        assert!(invalid.validate().is_err());
+
         let mut invalid = valid;
         invalid.username = None;
         assert!(invalid.validate().is_err());
+    }
+
+    #[test]
+    fn rejects_base_topic_matching_discovery_prefix() {
+        let mut invalid = config();
+        invalid.base_topic = "homeassistant".to_owned();
+        invalid.discovery_prefix = "homeassistant".to_owned();
+
+        let error = invalid.validate().unwrap_err();
+        assert!(error.to_string().contains("discovery_prefix"));
+    }
+
+    #[test]
+    fn classifies_home_assistant_birth() {
+        let config = config();
+        assert_eq!(
+            classify_message(
+                &config,
+                Capabilities::default(),
+                "homeassistant/status",
+                b"online"
+            ),
+            IncomingMessage::HomeAssistantBirth
+        );
+        assert_eq!(
+            classify_message(
+                &config,
+                Capabilities::default(),
+                "homeassistant/status",
+                b"offline"
+            ),
+            IncomingMessage::Ignore
+        );
+    }
+
+    #[test]
+    fn classifies_counter_command_only_when_enabled() {
+        let config = config();
+        let enabled = Capabilities { counter: true };
+        assert_eq!(
+            classify_message(&config, enabled, "weather-pi/counter/increment", b"PRESS"),
+            IncomingMessage::IncrementCounter
+        );
+        assert_eq!(
+            classify_message(&config, enabled, "weather-pi/counter/increment", b"press"),
+            IncomingMessage::Ignore
+        );
+        assert_eq!(
+            classify_message(
+                &config,
+                Capabilities::default(),
+                "weather-pi/counter/increment",
+                b"PRESS"
+            ),
+            IncomingMessage::Ignore
+        );
+        assert_eq!(
+            classify_message(&config, enabled, "weather-pi/other", b"PRESS"),
+            IncomingMessage::Ignore
+        );
+    }
+
+    #[test]
+    fn reconnect_delay_doubles_and_caps() {
+        assert_eq!(next_reconnect_delay(RECONNECT_MIN), Duration::from_secs(2));
+        assert_eq!(
+            next_reconnect_delay(Duration::from_secs(20)),
+            Duration::from_secs(30)
+        );
+        assert_eq!(
+            next_reconnect_delay(Duration::from_secs(30)),
+            Duration::from_secs(30)
+        );
     }
 
     #[test]
@@ -644,7 +771,7 @@ mod tests {
     #[test]
     fn drains_updates_and_reports_disconnect() {
         let (sender, receiver) = mpsc::channel();
-        sender.send(super::StateUpdate::Counter(3)).unwrap();
+        sender.send(StateUpdate::Counter(3)).unwrap();
         drop(sender);
 
         let mut counter = None;
@@ -653,5 +780,23 @@ mod tests {
             UpdateDrain::Disconnected
         ));
         assert_eq!(counter, Some(3));
+    }
+
+    #[test]
+    fn drains_latest_update_as_dirty() {
+        let (sender, receiver) = mpsc::channel();
+        sender.send(StateUpdate::Counter(1)).unwrap();
+        sender.send(StateUpdate::Counter(2)).unwrap();
+
+        let mut counter = None;
+        assert!(matches!(
+            drain_updates(&receiver, &mut counter),
+            UpdateDrain::Dirty
+        ));
+        assert_eq!(counter, Some(2));
+        assert!(matches!(
+            drain_updates(&receiver, &mut counter),
+            UpdateDrain::Continue
+        ));
     }
 }

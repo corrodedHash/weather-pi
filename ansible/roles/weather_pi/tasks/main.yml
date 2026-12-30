@@ -1,4 +1,20 @@
 ---
+- name: Validate Home Assistant MQTT configuration
+  ansible.builtin.assert:
+    that:
+      - weather_pi_homeassistant_broker_port | int > 0
+      - weather_pi_homeassistant_broker_port | int < 65536
+      - not (weather_pi_homeassistant_password | length > 0 and weather_pi_homeassistant_username | length == 0)
+      - weather_pi_homeassistant_base_topic | length > 0
+      - weather_pi_homeassistant_discovery_prefix | length > 0
+      - weather_pi_homeassistant_client_id | length > 0
+      - weather_pi_homeassistant_base_topic != weather_pi_homeassistant_discovery_prefix
+    fail_msg: >-
+      Invalid Home Assistant MQTT settings: set a port between 1 and 65535,
+      provide a username when using a password, keep topics and client_id
+      non-empty, and use different base_topic and discovery_prefix values
+  when: weather_pi_homeassistant_broker_host | length > 0
+
 - name: Check whether hardware groups exist
   ansible.builtin.command:
     cmd: getent group {{ item }}
@@ -123,6 +139,13 @@
     group: "{{ weather_pi_service_group }}"
     mode: "0640"
   when: weather_pi_homeassistant_broker_host | length > 0
+  notify: Restart weather-pi
+
+- name: Remove Home Assistant MQTT configuration
+  ansible.builtin.file:
+    path: /etc/weather-pi/homeassistant.toml
+    state: absent
+  when: weather_pi_homeassistant_broker_host | length == 0
   notify: Restart weather-pi
 
 - name: Enable and start weather-pi.service

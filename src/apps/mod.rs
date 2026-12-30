@@ -16,6 +16,13 @@ pub mod greeter;
 /// Error type returned by app entry points.
 pub type AppError = Box<dyn Error>;
 
+/// State change an app reports to an optional integration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StateUpdate {
+    /// Current value of the counter app.
+    Counter(u64),
+}
+
 /// Contract for an app's TOML configuration.
 pub trait AppConfig: DeserializeOwned {
     /// Desktop simulator defaults so `mise run sim` works without `/etc`.

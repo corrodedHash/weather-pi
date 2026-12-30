@@ -157,13 +157,16 @@ With discovery enabled, Home Assistant creates a `Weather Pi` device with:
   network connection dies;
 - while the `counter` app is selected: a **Counter** sensor and an
   **Increment counter** button. Pressing the button (or calling
-  `button.press`) publishes `PRESS` to `weather-pi/counter/increment`, and the
-  app increments the number on the e-ink display and publishes the new value
-  to `weather-pi/counter/state`.
+  `button.press`) publishes `PRESS` to `<base_topic>/counter/increment`
+  (default `weather-pi/counter/increment`), and the app increments the number
+  on the e-ink display and publishes the new value to
+  `<base_topic>/counter/state`.
 
 State and command topics use the configured `base_topic` (default
-`weather-pi`) and discovery uses `homeassistant`; the device availability
-topic is `weather-pi/status` (`online`/`offline`, retained). Limit the broker
-user with ACLs to `weather-pi/#` plus its own discovery topics if desired. The
-Pi currently uses plain MQTT on the local network without TLS, so keep the
+`weather-pi`), including the availability topic `<base_topic>/status`
+(`online`/`offline`, retained). Discovery uses the configured
+`discovery_prefix` (default `homeassistant`), which must differ from
+`base_topic` so the status and birth topics do not collide. Limit the broker
+user with ACLs to `<base_topic>/#` plus its own discovery topics if desired.
+The Pi currently uses plain MQTT on the local network without TLS, so keep the
 broker on the LAN rather than exposing it publicly.

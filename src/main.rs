@@ -20,10 +20,10 @@ mod homeassistant;
 
 use std::{
     process::ExitCode,
-    sync::mpsc::{self, Receiver, Sender},
+    sync::mpsc::{self, Receiver},
 };
 
-use apps::{AppError, Command};
+use apps::{AppError, Command, StateUpdate};
 use clock::SystemClock;
 use display::Display;
 
@@ -62,16 +62,27 @@ fn load_homeassistant_config() -> Result<Option<homeassistant::HomeAssistantConf
     Ok(config)
 }
 
-struct Integration {
-    bridge: Option<homeassistant::Bridge>,
-    actions: Receiver<homeassistant::Action>,
-    _action_sender: Sender<homeassistant::Action>,
+enum Integration {
+    Disabled,
+    Enabled {
+        bridge: homeassistant::Bridge,
+        counter_commands: Option<Receiver<apps::counter::CounterCommand>>,
+    },
 }
 
 impl Integration {
     fn report_counter(&self, count: u64) {
-        if let Some(bridge) = &self.bridge {
-            bridge.update(homeassistant::StateUpdate::Counter(count));
+        if let Self::Enabled { bridge, .. } = self {
+            bridge.update(StateUpdate::Counter(count));
+        }
+    }
+
+    const fn counter_commands(&self) -> Option<&Receiver<apps::counter::CounterCommand>> {
+        match self {
+            Self::Disabled => None,
+            Self::Enabled {
+                counter_commands, ..
+            } => counter_commands.as_ref(),
         }
     }
 }
@@ -80,19 +91,19 @@ fn start_integration(
     config: Option<&homeassistant::HomeAssistantConfig>,
     capabilities: homeassistant::Capabilities,
 ) -> Result<Integration, AppError> {
-    let (action_sender, actions) = mpsc::channel();
-    let bridge = match config {
-        Some(config) => Some(homeassistant::spawn(
-            config.clone(),
-            capabilities,
-            action_sender.clone(),
-        )?),
-        None => None,
+    let Some(config) = config else {
+        return Ok(Integration::Disabled);
     };
-    Ok(Integration {
+    let (counter_command_sender, counter_commands) = if capabilities.counter {
+        let (sender, receiver) = mpsc::channel();
+        (Some(sender), Some(receiver))
+    } else {
+        (None, None)
+    };
+    let bridge = homeassistant::spawn(config.clone(), capabilities, counter_command_sender)?;
+    Ok(Integration::Enabled {
         bridge,
-        actions,
-        _action_sender: action_sender,
+        counter_commands,
     })
 }
 
@@ -127,7 +138,12 @@ fn run_app<D: Display>(display: &mut D, command: Command) -> Result<(), AppError
                 homeassistant_config.as_ref(),
                 homeassistant::Capabilities { counter: true },
             )?;
-            apps::counter::run(display, &config, &integration.actions, |count| {
+            let commands = integration
+                .counter_commands()
+                .map_or(apps::counter::CommandSource::Disabled, |receiver| {
+                    apps::counter::CommandSource::Channel(receiver)
+                });
+            apps::counter::run(display, &config, commands, |count| {
                 integration.report_counter(count);
             })
         }

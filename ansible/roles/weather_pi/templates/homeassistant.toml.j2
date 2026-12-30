@@ -2,9 +2,9 @@ broker_host = {{ weather_pi_homeassistant_broker_host | to_json }}
 broker_port = {{ weather_pi_homeassistant_broker_port }}
 {% if weather_pi_homeassistant_username | length > 0 %}
 username = {{ weather_pi_homeassistant_username | to_json }}
-{% endif %}
 {% if weather_pi_homeassistant_password | length > 0 %}
 password = {{ weather_pi_homeassistant_password | to_json }}
+{% endif %}
 {% endif %}
 base_topic = {{ weather_pi_homeassistant_base_topic | to_json }}
 discovery_prefix = {{ weather_pi_homeassistant_discovery_prefix | to_json }}
