@@ -216,8 +216,25 @@ fn run(
     let mut reconnect_delay = RECONNECT_MIN;
 
     loop {
-        match connection.recv_timeout(LOOP_INTERVAL) {
-            Ok(Ok(Event::Incoming(Packet::ConnAck(_)))) => {
+        let event = if connected {
+            match connection.recv_timeout(LOOP_INTERVAL) {
+                Ok(event) => Some(event),
+                Err(RecvTimeoutError::Timeout) => None,
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+        } else {
+            // While disconnected, block on the connection attempt instead of
+            // using a short timeout: timing out would cancel an in-progress
+            // connect (for example slow DNS resolution for `.local` brokers)
+            // and restart it from scratch.
+            match connection.recv() {
+                Ok(event) => Some(event),
+                Err(_) => break,
+            }
+        };
+
+        match event {
+            Some(Ok(Event::Incoming(Packet::ConnAck(_)))) => {
                 connected = true;
                 logged_error = false;
                 reconnect_delay = RECONNECT_MIN;
@@ -236,7 +253,7 @@ fn run(
                 );
                 counter_dirty = false;
             }
-            Ok(Ok(Event::Incoming(Packet::Publish(message)))) => {
+            Some(Ok(Event::Incoming(Packet::Publish(message)))) => {
                 handle_message(
                     &client,
                     &message,
@@ -247,8 +264,8 @@ fn run(
                     counter_state,
                 );
             }
-            Ok(Ok(_)) | Err(RecvTimeoutError::Timeout) => {}
-            Ok(Err(error)) => {
+            Some(Ok(_)) | None => {}
+            Some(Err(error)) => {
                 connected = false;
                 if !logged_error {
                     tracing::warn!("Home Assistant MQTT connection error: {error}");
@@ -257,7 +274,6 @@ fn run(
                 thread::sleep(reconnect_delay);
                 reconnect_delay = (reconnect_delay * 2).min(RECONNECT_MAX);
             }
-            Err(RecvTimeoutError::Disconnected) => break,
         }
 
         match drain_updates(updates, &mut counter_state) {
@@ -390,6 +406,14 @@ fn discovery_messages(
             discovery_topic(config, "button", "counter_increment"),
             increment_button_payload(config).to_string(),
         ));
+    } else {
+        // Clear discovery entries retained from a previous run of the counter
+        // app so switching `weather_pi_app` does not leave stale entities.
+        messages.push((discovery_topic(config, "sensor", "counter"), String::new()));
+        messages.push((
+            discovery_topic(config, "button", "counter_increment"),
+            String::new(),
+        ));
     }
     messages
 }
@@ -489,6 +513,27 @@ mod tests {
     }
 
     #[test]
+    fn minimal_config_uses_defaults() {
+        let parsed = config::Config::builder()
+            .add_source(config::File::from_str(
+                r#"broker_host = "broker.local""#,
+                config::FileFormat::Toml,
+            ))
+            .build()
+            .unwrap()
+            .try_deserialize::<HomeAssistantConfig>()
+            .unwrap();
+
+        assert!(parsed.validate().is_ok());
+        assert_eq!(parsed.broker_port, 1883);
+        assert_eq!(parsed.username, None);
+        assert_eq!(parsed.password, None);
+        assert_eq!(parsed.base_topic, "weather-pi");
+        assert_eq!(parsed.discovery_prefix, "homeassistant");
+        assert_eq!(parsed.client_id, "weather-pi");
+    }
+
+    #[test]
     fn validates_config_fields() {
         let valid = config();
         assert!(valid.validate().is_ok());
@@ -513,11 +558,17 @@ mod tests {
     #[test]
     fn running_sensor_is_always_published() {
         let messages = discovery_messages(&config(), Capabilities::default());
-        assert_eq!(messages.len(), 1);
         let (topic, payload) = &messages[0];
         assert_eq!(
             topic,
             "homeassistant/binary_sensor/weather-pi/running/config"
+        );
+        assert_eq!(
+            messages
+                .iter()
+                .filter(|(_, payload)| !payload.is_empty())
+                .count(),
+            1
         );
 
         let payload: Value = serde_json::from_str(payload).unwrap();
@@ -526,6 +577,21 @@ mod tests {
         assert_eq!(payload["payload_off"], "offline");
         assert_eq!(payload["device_class"], "running");
         assert_eq!(payload["device"]["identifiers"][0], "weather-pi");
+    }
+
+    #[test]
+    fn counter_discovery_is_cleared_when_disabled() {
+        let messages = discovery_messages(&config(), Capabilities::default());
+        for topic in [
+            "homeassistant/sensor/weather-pi/counter/config",
+            "homeassistant/button/weather-pi/counter_increment/config",
+        ] {
+            let (_, payload) = messages
+                .iter()
+                .find(|(message_topic, _)| message_topic == topic)
+                .unwrap();
+            assert_eq!(payload, "");
+        }
     }
 
     #[test]
