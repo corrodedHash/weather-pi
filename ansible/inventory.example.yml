@@ -14,6 +14,18 @@ all:
           ansible_become: true
 
       vars:
+        # Optional: app run by weather-pi.service (greeter, countdown, counter).
+        # weather_pi_app: greeter
+
+        # Optional: Home Assistant MQTT integration (see README).
+        # weather_pi_homeassistant_broker_host: homeassistant.local
+        # weather_pi_homeassistant_broker_port: 1883
+        # weather_pi_homeassistant_username: weather-pi
+        # weather_pi_homeassistant_password: change-me
+        # weather_pi_homeassistant_base_topic: weather-pi
+        # weather_pi_homeassistant_discovery_prefix: homeassistant
+        # weather_pi_homeassistant_client_id: weather-pi
+
         # Reverse SSH client settings. The VPS forwarding account, sshd config
         # and authorized_keys entry are managed outside this repository.
         reverse_ssh_host: vps.example.org

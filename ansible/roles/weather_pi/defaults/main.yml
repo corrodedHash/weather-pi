@@ -6,3 +6,11 @@ weather_pi_service_group: weather-pi
 weather_pi_hardware_groups:
   - spi
   - gpio
+weather_pi_app: greeter
+weather_pi_homeassistant_broker_host: ""
+weather_pi_homeassistant_broker_port: 1883
+weather_pi_homeassistant_username: ""
+weather_pi_homeassistant_password: ""
+weather_pi_homeassistant_base_topic: weather-pi
+weather_pi_homeassistant_discovery_prefix: homeassistant
+weather_pi_homeassistant_client_id: weather-pi

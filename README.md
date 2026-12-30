@@ -1,7 +1,9 @@
 # Weather PI
 
 Control software for a Raspberry Pi Zero with a Waveshare e-ink display. The
-application watches the local network and draws the result on the panel.
+application runs one app at a time (`greeter`, `countdown` or `counter`) and
+draws its state on the panel. An optional MQTT integration exposes the device
+to Home Assistant.
 
 ## Requirements
 
@@ -71,9 +73,13 @@ mise run deploy
 `ansible-playbook ansible/playbooks/weather-pi.yml`. It installs and configures:
 
 - `/usr/bin/weather-pi`
-- `/etc/weather-pi/greeter.toml` and `/etc/weather-pi/countdown.toml`
+- `/etc/weather-pi/greeter.toml`, `/etc/weather-pi/countdown.toml` and
+  `/etc/weather-pi/counter.toml`
 - `/usr/share/weather-pi/*.bmp`
-- `/etc/systemd/system/weather-pi.service`
+- `/etc/systemd/system/weather-pi.service`, running `weather_pi_app` (default
+  `greeter`)
+- optionally `/etc/weather-pi/homeassistant.toml` when MQTT broker variables
+  are configured
 - `unattended-upgrades`, `/etc/apt/apt.conf.d/20auto-upgrades` and
   `/etc/apt/apt.conf.d/52unattended-upgrades-local`, including a scheduled
   automatic reboot at 02:00 when updates require one
@@ -114,6 +120,50 @@ The application reads its configuration from `/etc/weather-pi`:
 
 - `/etc/weather-pi/greeter.toml`
 - `/etc/weather-pi/countdown.toml`
+- `/etc/weather-pi/counter.toml` (`initial_count`; the counter is kept in
+  memory and resets on restart)
+- optionally `/etc/weather-pi/homeassistant.toml` (see below; sample in
+  `assets/homeassistant.toml`)
 
 Releases before the rename used `/etc/skyscreen`; that directory is still read
 as a fallback with a deprecation warning for one release.
+
+## Home Assistant integration
+
+The optional MQTT integration publishes Home Assistant MQTT discovery payloads
+and state updates, and listens for commands. It is enabled only when
+`/etc/weather-pi/homeassistant.toml` exists; without it the apps run as before.
+
+In Home Assistant, enable the MQTT integration and a broker (for example the
+Mosquitto add-on). Create a dedicated broker user, then configure the Pi via
+your Ansible inventory:
+
+```yaml
+weather_pi_app: counter
+weather_pi_homeassistant_broker_host: homeassistant.local
+weather_pi_homeassistant_broker_port: 1883
+weather_pi_homeassistant_username: weather-pi
+weather_pi_homeassistant_password: change-me
+```
+
+`weather_pi_app` can be `greeter`, `countdown` or `counter`. The password is
+written to `/etc/weather-pi/homeassistant.toml` with mode `0640` owned by
+`root:weather-pi`; consider storing the inventory with Ansible Vault.
+
+With discovery enabled, Home Assistant creates a `Weather Pi` device with:
+
+- a **Running** binary sensor that stays on while the MQTT connection is
+  alive, and goes off via the broker's last-will message if the binary or its
+  network connection dies;
+- while the `counter` app is selected: a **Counter** sensor and an
+  **Increment counter** button. Pressing the button (or calling
+  `button.press`) publishes `PRESS` to `weather-pi/counter/increment`, and the
+  app increments the number on the e-ink display and publishes the new value
+  to `weather-pi/counter/state`.
+
+State and command topics use the configured `base_topic` (default
+`weather-pi`) and discovery uses `homeassistant`; the device availability
+topic is `weather-pi/status` (`online`/`offline`, retained). Limit the broker
+user with ACLs to `weather-pi/#` plus its own discovery topics if desired. The
+Pi currently uses plain MQTT on the local network without TLS, so keep the
+broker on the LAN rather than exposing it publicly.

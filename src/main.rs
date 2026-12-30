@@ -16,8 +16,12 @@ mod config;
 mod delay;
 mod display;
 mod effects;
+mod homeassistant;
 
-use std::process::ExitCode;
+use std::{
+    process::ExitCode,
+    sync::mpsc::{self, Receiver, Sender},
+};
 
 use apps::{AppError, Command};
 use clock::SystemClock;
@@ -52,17 +56,80 @@ fn load_config<T: apps::AppConfig>(name: &str) -> Result<T, AppError> {
     Ok(config)
 }
 
+#[cfg(not(all(target_arch = "x86_64", feature = "simulator")))]
+fn load_homeassistant_config() -> Result<Option<homeassistant::HomeAssistantConfig>, AppError> {
+    let config = config::load_optional_into::<homeassistant::HomeAssistantConfig>("homeassistant")?;
+    Ok(config)
+}
+
+struct Integration {
+    bridge: Option<homeassistant::Bridge>,
+    actions: Receiver<homeassistant::Action>,
+    _action_sender: Sender<homeassistant::Action>,
+}
+
+impl Integration {
+    fn report_counter(&self, count: u64) {
+        if let Some(bridge) = &self.bridge {
+            bridge.update(homeassistant::StateUpdate::Counter(count));
+        }
+    }
+}
+
+fn start_integration(
+    config: Option<&homeassistant::HomeAssistantConfig>,
+    capabilities: homeassistant::Capabilities,
+) -> Result<Integration, AppError> {
+    let (action_sender, actions) = mpsc::channel();
+    let bridge = match config {
+        Some(config) => Some(homeassistant::spawn(
+            config.clone(),
+            capabilities,
+            action_sender.clone(),
+        )?),
+        None => None,
+    };
+    Ok(Integration {
+        bridge,
+        actions,
+        _action_sender: action_sender,
+    })
+}
+
 fn run_app<D: Display>(display: &mut D, command: Command) -> Result<(), AppError> {
+    #[cfg(all(target_arch = "x86_64", feature = "simulator"))]
+    let homeassistant_config: Option<homeassistant::HomeAssistantConfig> = None;
+    #[cfg(not(all(target_arch = "x86_64", feature = "simulator")))]
+    let homeassistant_config = load_homeassistant_config()?;
+
     match command {
         Command::Greeter => {
             let config: apps::greeter::GreeterConfig = load_config(Command::Greeter.name())?;
-            let (sender, receiver) = std::sync::mpsc::sync_channel(20);
+            let _integration = start_integration(
+                homeassistant_config.as_ref(),
+                homeassistant::Capabilities::default(),
+            )?;
+            let (sender, receiver) = mpsc::sync_channel(20);
             let _watchdog = apps::greeter::spawn_watchdog(sender, &config.watched_ips)?;
             apps::greeter::run(display, &config, &receiver)
         }
         Command::Countdown => {
             let config: apps::countdown::CountdownConfig = load_config(Command::Countdown.name())?;
+            let _integration = start_integration(
+                homeassistant_config.as_ref(),
+                homeassistant::Capabilities::default(),
+            )?;
             apps::countdown::run(display, &config, &SystemClock)
+        }
+        Command::Counter => {
+            let config: apps::counter::CounterConfig = load_config(Command::Counter.name())?;
+            let integration = start_integration(
+                homeassistant_config.as_ref(),
+                homeassistant::Capabilities { counter: true },
+            )?;
+            apps::counter::run(display, &config, &integration.actions, |count| {
+                integration.report_counter(count);
+            })
         }
     }
 }

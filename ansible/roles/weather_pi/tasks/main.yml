@@ -91,6 +91,7 @@
   loop:
     - greeter.toml
     - countdown.toml
+    - counter.toml
   notify: Restart weather-pi
 
 - name: Install weather-pi BMP assets
@@ -106,12 +107,22 @@
   notify: Restart weather-pi
 
 - name: Install weather-pi systemd unit
-  ansible.builtin.copy:
-    src: "{{ weather_pi_repo_root }}/assets/weather-pi.service"
+  ansible.builtin.template:
+    src: weather-pi.service.j2
     dest: /etc/systemd/system/weather-pi.service
     owner: root
     group: root
     mode: "0644"
+  notify: Restart weather-pi
+
+- name: Install Home Assistant MQTT configuration
+  ansible.builtin.template:
+    src: homeassistant.toml.j2
+    dest: /etc/weather-pi/homeassistant.toml
+    owner: root
+    group: "{{ weather_pi_service_group }}"
+    mode: "0640"
+  when: weather_pi_homeassistant_broker_host | length > 0
   notify: Restart weather-pi
 
 - name: Enable and start weather-pi.service

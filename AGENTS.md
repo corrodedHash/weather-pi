@@ -6,8 +6,9 @@ Guidance for working on this repository.
 
 `weather-pi` is a Rust application for a Raspberry Pi Zero with a Waveshare
 2.13" e-ink display. It runs one app at a time, selected on the command line:
-`greeter` (watches IPs with `ping`, draws a greeting/heart animation) and
-`countdown` (draws a countdown or a bitmap once expired).
+`greeter` (watches IPs with `ping`, draws a greeting/heart animation),
+`countdown` (draws a countdown or a bitmap once expired) and `counter`
+(displays an incrementable counter driven by Home Assistant).
 
 The desktop simulator runs on x86_64 behind the optional `simulator` feature.
 The Raspberry Pi build uses the real EPD backend on `target_arch = "arm"`.
@@ -59,9 +60,14 @@ feature.
 - `src/config.rs` — Pi-only config loading (not compiled into the simulator
   build): loads `<name>.toml` from `/etc/weather-pi`, falling back to the
   deprecated `/etc/skyscreen` with a warning. App name = config file stem.
-- `assets/` — `greeter.toml`, `countdown.toml`, BMPs, systemd unit. Ansible
-  installs configs to `/etc/weather-pi/`, assets to `/usr/share/weather-pi/`,
-  and the binary to `/usr/bin/weather-pi`.
+- `src/homeassistant.rs` — optional MQTT/Home Assistant integration: pure
+  discovery payload builders plus a background MQTT thread communicating with
+  apps through channels. Enabled by `/etc/weather-pi/homeassistant.toml`.
+- `assets/` — `greeter.toml`, `countdown.toml`, `counter.toml`,
+  `homeassistant.toml` example, BMPs. Ansible installs configs to
+  `/etc/weather-pi/`, assets to `/usr/share/weather-pi/`, and the binary to
+  `/usr/bin/weather-pi`; the systemd unit is a role template selected by
+  `weather_pi_app`.
 
 ## Rules for changes
 

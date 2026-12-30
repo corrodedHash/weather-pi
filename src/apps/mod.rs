@@ -10,6 +10,7 @@ use std::error::Error;
 use serde::de::DeserializeOwned;
 
 pub mod countdown;
+pub mod counter;
 pub mod greeter;
 
 /// Error type returned by app entry points.
@@ -32,11 +33,13 @@ pub enum Command {
     Greeter,
     /// Run the countdown timer.
     Countdown,
+    /// Run the incrementable counter.
+    Counter,
 }
 
 impl Command {
     /// All supported commands, in display order.
-    pub const ALL: [Self; 2] = [Self::Greeter, Self::Countdown];
+    pub const ALL: [Self; 3] = [Self::Greeter, Self::Countdown, Self::Counter];
 
     /// Parses a command name.
     #[must_use]
@@ -44,6 +47,7 @@ impl Command {
         match value {
             "greeter" => Some(Self::Greeter),
             "countdown" => Some(Self::Countdown),
+            "counter" => Some(Self::Counter),
             _ => None,
         }
     }
@@ -54,6 +58,7 @@ impl Command {
         match self {
             Self::Greeter => "greeter",
             Self::Countdown => "countdown",
+            Self::Counter => "counter",
         }
     }
 }
@@ -66,12 +71,13 @@ mod tests {
     fn parses_known_commands() {
         assert_eq!(Command::parse("greeter"), Some(Command::Greeter));
         assert_eq!(Command::parse("countdown"), Some(Command::Countdown));
+        assert_eq!(Command::parse("counter"), Some(Command::Counter));
         assert_eq!(Command::parse("unknown"), None);
     }
 
     #[test]
     fn names_round_trip_through_parse() {
-        for command in [Command::Greeter, Command::Countdown] {
+        for command in [Command::Greeter, Command::Countdown, Command::Counter] {
             assert_eq!(Command::parse(command.name()), Some(command));
         }
     }
