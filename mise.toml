@@ -11,7 +11,7 @@ description = "Format, lint and test the application"
 run = "cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo clippy --all-targets --all-features -- -D warnings && cargo test --all-targets"
 
 [tasks."build:armv6"]
-description = "Build the release binary for armv6/armv7 (Raspberry Pi Zero, armhf)"
+description = "Build the release binary for armv6/armv7 (Raspberry Pi Zero W, armhf)"
 run = "cross build --target arm-unknown-linux-gnueabihf --release"
 
 [tasks.deploy]

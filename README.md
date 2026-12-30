@@ -1,7 +1,10 @@
 # Weather PI
 
-Control software for a Raspberry Pi Zero with a Waveshare e-ink display. The
+Control software for a Raspberry Pi Zero W with a Waveshare e-ink display. The
 application watches the local network and draws the result on the panel.
+
+The target device is a Raspberry Pi Zero W (the 512 MB Pi Zero with onboard
+WiFi/Bluetooth; the Elpida `B4432BBPA-1D-F` RAM is stacked on the BCM2835 SoC).
 
 ## Requirements
 
@@ -11,8 +14,9 @@ application watches the local network and draws the result on the panel.
 - SDL2 development libraries (`libsdl2-dev` or equivalent) for the desktop
   simulator. Tests and the default build do not need SDL2.
 - Docker or Podman for `cross` when building the armhf binary.
-- A Raspberry Pi running Raspberry Pi OS (32-bit) with WiFi and SSH already
-  configured, for example through Raspberry Pi Imager's OS customisation.
+- A Raspberry Pi Zero W running Raspberry Pi OS (32-bit) with WiFi and SSH
+  already configured, for example through Raspberry Pi Imager's OS
+  customisation.
 - A VPS with the reverse SSH forwarding account and sshd configuration already
   set up outside this repository.
 
@@ -35,7 +39,7 @@ accepts SSH on first boot without a custom image build.
 mise install
 mise run check        # cargo fmt --check, clippy and tests
 mise run sim          # run the greeter on the desktop simulator
-mise run build:armv6  # release binary for armv6/armv7 (Pi Zero, armhf)
+mise run build:armv6  # release binary for armv6/armv7 (Pi Zero W, armhf)
 mise run deploy       # provision the Pi over SSH with Ansible
 ```
 
