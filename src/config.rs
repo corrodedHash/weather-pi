@@ -20,6 +20,21 @@ pub fn load_into<T: DeserializeOwned>(name: &str) -> Result<T, config::ConfigErr
     load(name)?.try_deserialize()
 }
 
+/// Loads `<name>.toml` if it exists, returning `None` when neither directory
+/// contains it.
+pub fn load_optional(name: &str) -> Result<Option<Config>, config::ConfigError> {
+    load_optional_from(name, Path::new(CANONICAL_DIR), Path::new(LEGACY_DIR))
+}
+
+/// Loads and deserializes an optional `<name>.toml`.
+pub fn load_optional_into<T: DeserializeOwned>(
+    name: &str,
+) -> Result<Option<T>, config::ConfigError> {
+    load_optional(name)?
+        .map(Config::try_deserialize)
+        .transpose()
+}
+
 fn load_from(
     name: &str,
     canonical_dir: &Path,
@@ -28,6 +43,22 @@ fn load_from(
     let path = source_path(name, canonical_dir, legacy_dir);
 
     Config::builder().add_source(File::from(path)).build()
+}
+
+fn load_optional_from(
+    name: &str,
+    canonical_dir: &Path,
+    legacy_dir: &Path,
+) -> Result<Option<Config>, config::ConfigError> {
+    let path = source_path(name, canonical_dir, legacy_dir);
+    if !path.is_file() {
+        return Ok(None);
+    }
+
+    Config::builder()
+        .add_source(File::from(path))
+        .build()
+        .map(Some)
 }
 
 fn source_path(name: &str, canonical_dir: &Path, legacy_dir: &Path) -> PathBuf {
@@ -58,7 +89,7 @@ mod tests {
         time::{SystemTime, UNIX_EPOCH},
     };
 
-    use super::{load_from, source_path};
+    use super::{load_from, load_optional_from, source_path};
 
     struct TempTree {
         root: std::path::PathBuf,
@@ -144,5 +175,24 @@ mod tests {
 
         assert_eq!(from_canonical.get_int("steps").unwrap(), 1);
         assert_eq!(from_legacy.get_int("steps").unwrap(), 2);
+    }
+
+    #[test]
+    fn optional_load_returns_none_when_missing() {
+        let tree = TempTree::new();
+        let canonical = tree.dir("etc-weather-pi");
+        let legacy = tree.dir("etc-skyscreen");
+
+        assert!(
+            load_optional_from("homeassistant", &canonical, &legacy)
+                .unwrap()
+                .is_none()
+        );
+
+        fs::write(canonical.join("homeassistant.toml"), "value = 1").unwrap();
+        let loaded = load_optional_from("homeassistant", &canonical, &legacy)
+            .unwrap()
+            .unwrap();
+        assert_eq!(loaded.get_int("value").unwrap(), 1);
     }
 }

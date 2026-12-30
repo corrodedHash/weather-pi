@@ -4,7 +4,7 @@ After=network.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/weather-pi greeter
+ExecStart=/usr/bin/weather-pi {{ weather_pi_app }}
 Restart=on-failure
 RestartSec=5s
 User=weather-pi

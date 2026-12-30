@@ -1,0 +1,9 @@
+# Example configuration for the optional Home Assistant MQTT integration.
+# On the Pi this lives at /etc/weather-pi/homeassistant.toml.
+broker_host = "homeassistant.local"
+broker_port = 1883
+# username = "weather-pi"
+# password = "change-me"
+base_topic = "weather-pi"
+discovery_prefix = "homeassistant"
+client_id = "weather-pi"
