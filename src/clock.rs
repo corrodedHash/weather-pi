@@ -2,24 +2,24 @@
 
 use std::time::Duration;
 
-use chrono::{DateTime, FixedOffset, Local};
+use jiff::ZonedDateTime;
 
 /// Source of the current time and sleeping.
 pub trait Clock {
-    /// Returns the current local time as a fixed-offset timestamp.
-    fn now(&self) -> DateTime<FixedOffset>;
+    /// Returns the current time in the system time zone.
+    fn now(&self) -> ZonedDateTime;
 
     /// Sleeps for `duration`.
     fn sleep(&self, duration: Duration);
 }
 
-/// Real system clock backended by `chrono::Local` and `std::thread::sleep`.
+/// Real system clock backed by `jiff::ZonedDateTime::now` and `std::thread::sleep`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SystemClock;
 
 impl Clock for SystemClock {
-    fn now(&self) -> DateTime<FixedOffset> {
-        Local::now().fixed_offset()
+    fn now(&self) -> ZonedDateTime {
+        ZonedDateTime::now()
     }
 
     fn sleep(&self, duration: Duration) {

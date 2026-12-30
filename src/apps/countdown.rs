@@ -1,12 +1,12 @@
 use std::{convert::Infallible, time::Duration};
 
-use chrono::{DateTime, FixedOffset, TimeDelta};
 use embedded_graphics::{
     draw_target::DrawTarget,
     image::Image,
     pixelcolor::BinaryColor,
     prelude::{Drawable, Point},
 };
+use jiff::{SignedDuration, Timestamp};
 
 use crate::{
     apps::{AppConfig, AppError},
@@ -36,8 +36,8 @@ impl CountdownConfig {
     }
 
     /// Parses the configured target time.
-    pub fn target(&self) -> Result<DateTime<FixedOffset>, chrono::ParseError> {
-        DateTime::parse_from_rfc3339(&self.target_time)
+    pub fn target(&self) -> Result<Timestamp, jiff::Error> {
+        self.target_time.parse()
     }
 }
 
@@ -53,27 +53,22 @@ impl AppConfig for CountdownConfig {
     }
 }
 
-fn format_remaining(remaining: TimeDelta) -> String {
-    if remaining.num_days() > 0 {
-        format!(
-            "{} Tage\n{} Stunden\n{} Minuten",
-            remaining.num_days(),
-            remaining.num_hours() - remaining.num_days() * 24,
-            remaining.num_minutes() - remaining.num_hours() * 60,
-        )
+fn format_remaining(remaining: SignedDuration) -> String {
+    let secs = remaining.as_secs();
+    let days = secs / 86_400;
+    let hours = (secs / 3_600) % 24;
+    let minutes = (secs / 60) % 60;
+    if days > 0 {
+        format!("{days} Tage\n{hours} Stunden\n{minutes} Minuten")
     } else {
-        format!(
-            "{} Stunden\n{} Minuten",
-            remaining.num_hours(),
-            remaining.num_minutes() - remaining.num_hours() * 60,
-        )
+        format!("{hours} Stunden\n{minutes} Minuten")
     }
 }
 
 /// Renders the remaining time onto any draw target.
 pub fn render_time<D: DrawTarget<Color = BinaryColor, Error = Infallible>>(
     target: &mut D,
-    remaining: TimeDelta,
+    remaining: SignedDuration,
 ) -> Result<(), AppError> {
     let font = u8g2_fonts::FontRenderer::new::<u8g2_fonts::fonts::u8g2_font_fub17_tr>();
     let text = format_remaining(remaining);
@@ -105,12 +100,12 @@ pub fn render_expired<D: DrawTarget<Color = BinaryColor, Error = Infallible>>(
 /// Renders and presents one countdown frame.
 pub fn render_frame<D: Display>(
     display: &mut D,
-    remaining: TimeDelta,
+    remaining: SignedDuration,
     bitmap: &tinybmp::Bmp<'_, BinaryColor>,
 ) -> Result<(), AppError> {
     {
         let mut target = display.target();
-        if remaining.num_seconds() > 0 {
+        if remaining.as_secs() > 0 {
             render_time(&mut target, remaining)?;
         } else {
             render_expired(&mut target, bitmap)?;
@@ -138,7 +133,7 @@ pub fn run<D: Display, C: Clock>(
     display.set_refresh(RefreshMode::Full);
 
     loop {
-        let remaining = target_time - clock.now();
+        let remaining = target_time.duration_since(clock.now().timestamp());
         render_frame(display, remaining, &bitmap)?;
         clock.sleep(Duration::from_secs(60));
     }
@@ -146,8 +141,8 @@ pub fn run<D: Display, C: Clock>(
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeDelta;
     use embedded_graphics::pixelcolor::BinaryColor;
+    use jiff::SignedDuration;
 
     use super::{CountdownConfig, format_remaining, render_expired, render_frame, render_time};
     use crate::{
@@ -186,23 +181,47 @@ mod tests {
     #[test]
     fn formats_minutes_and_hours() {
         assert_eq!(
-            format_remaining(TimeDelta::hours(2) + TimeDelta::minutes(5)),
+            format_remaining(SignedDuration::from_hours(2) + SignedDuration::from_mins(5)),
             "2 Stunden\n5 Minuten"
+        );
+    }
+
+    #[test]
+    fn formats_hours_without_full_days() {
+        assert_eq!(
+            format_remaining(SignedDuration::from_hours(23) + SignedDuration::from_mins(59)),
+            "23 Stunden\n59 Minuten"
         );
     }
 
     #[test]
     fn formats_days_hours_and_minutes() {
         assert_eq!(
-            format_remaining(TimeDelta::days(1) + TimeDelta::hours(3) + TimeDelta::minutes(4)),
+            format_remaining(
+                SignedDuration::from_hours(24)
+                    + SignedDuration::from_hours(3)
+                    + SignedDuration::from_mins(4)
+            ),
             "1 Tage\n3 Stunden\n4 Minuten"
+        );
+    }
+
+    #[test]
+    fn parses_target_with_offset() {
+        let config = CountdownConfig {
+            target_time: "2025-04-14T19:00:00+02:00".to_owned(),
+            ..CountdownConfig::default()
+        };
+        assert_eq!(
+            config.target().unwrap(),
+            "2025-04-14T17:00:00Z".parse().unwrap()
         );
     }
 
     #[test]
     fn renders_time_to_a_draw_target() {
         let mut display = MockDisplay::new(250, 122);
-        render_time(&mut display, TimeDelta::minutes(42)).unwrap();
+        render_time(&mut display, SignedDuration::from_mins(42)).unwrap();
         assert!(display.lit_pixels() > 0);
     }
 
@@ -217,12 +236,12 @@ mod tests {
     fn frame_presents_both_countdown_and_expired_states() {
         let mut display = MockDisplay::new(250, 122);
         display.set_refresh(RefreshMode::Full);
-        render_frame(&mut display, TimeDelta::minutes(5), &test_bitmap()).unwrap();
+        render_frame(&mut display, SignedDuration::from_mins(5), &test_bitmap()).unwrap();
         assert_eq!(display.presents(), 1);
         assert!(display.lit_pixels() > 0);
 
         let mut expired = MockDisplay::new(250, 122);
-        render_frame(&mut expired, TimeDelta::seconds(-1), &test_bitmap()).unwrap();
+        render_frame(&mut expired, SignedDuration::from_secs(-1), &test_bitmap()).unwrap();
         assert_eq!(expired.presents(), 1);
         assert!(expired.lit_pixels() > 0);
     }
