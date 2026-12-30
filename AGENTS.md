@@ -4,7 +4,7 @@ Guidance for working on this repository.
 
 ## Project
 
-`weather-pi` is a Rust application for a Raspberry Pi Zero with a Waveshare
+`weather-pi` is a Rust application for a Raspberry Pi Zero W with a Waveshare
 2.13" e-ink display. It runs one app at a time, selected on the command line:
 `greeter` (watches IPs with `ping`, draws a greeting/heart animation) and
 `countdown` (draws a countdown or a bitmap once expired).
