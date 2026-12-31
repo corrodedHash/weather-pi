@@ -13,7 +13,8 @@ WiFi/Bluetooth; the Elpida `B4432BBPA-1D-F` RAM is stacked on the BCM2835 SoC).
   first build downloads it automatically.
 - SDL2 development libraries (`libsdl2-dev` or equivalent) for the desktop
   simulator. Tests and the default build do not need SDL2.
-- Docker or Podman for `cross` when building the armhf binary.
+- Podman for `mise run build:armv6` when building the armhf binary (the task
+  selects Podman even if Docker is also installed).
 - A Raspberry Pi Zero W running Raspberry Pi OS (32-bit) with WiFi and SSH
   already configured, for example through Raspberry Pi Imager's OS
   customisation.
