@@ -81,8 +81,11 @@ mise run deploy
 - `unattended-upgrades`, `/etc/apt/apt.conf.d/20auto-upgrades` (weekly
   package-list refresh) and `/etc/apt/apt.conf.d/52unattended-upgrades-local`,
   including a scheduled automatic reboot at 02:00 when updates require one
-- `zram-tools` zram swap (the SD-card `dphys-swapfile` swap service is disabled
-  when present), `/etc/default/zramswap`
+- zram swap: on releases with native zram support (`rpi-swap` or
+  `systemd-zram-generator`), configures `rpi-swap` to keep swap in RAM and
+  disables any conflicting `zramswap.service`; otherwise installs and
+  configures `zram-tools` with `/etc/default/zramswap` (the SD-card
+  `dphys-swapfile` swap service is disabled when present)
 - `/etc/systemd/journald.conf.d/10-weather-pi-sd.conf` with a volatile, capped
   journal
 - `/etc/fstab` root options `noatime,commit=600`, plus tmpfs entries for
@@ -91,7 +94,8 @@ mise run deploy
   `/etc/reverse-ssh/known_hosts` and `/etc/systemd/system/reverse-ssh.service`
 
 It enables and starts `weather-pi.service`, `reverse-ssh.service`,
-`zramswap.service`, `apt-daily.timer` and `apt-daily-upgrade.timer`.
+`apt-daily.timer` and `apt-daily-upgrade.timer` (plus `zramswap.service` on
+releases without native zram support).
 
 Roles are tagged with their role name. To provision the Pi before the reverse
 SSH tunnel is set up, skip that role:
