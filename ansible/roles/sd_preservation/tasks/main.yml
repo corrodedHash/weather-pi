@@ -2,28 +2,72 @@
 - name: Gather service facts
   ansible.builtin.service_facts:
 
-- name: Install zram-tools
-  ansible.builtin.apt:
-    name: zram-tools
-    state: present
-    update_cache: true
-    cache_valid_time: 3600
+- name: Gather package facts
+  ansible.builtin.package_facts:
 
-- name: Configure zram swap
-  ansible.builtin.template:
-    src: zramswap.j2
-    dest: /etc/default/zramswap
-    owner: root
-    group: root
-    mode: "0644"
-  notify: Restart zramswap
+- name: Determine whether the system already provides zram swap
+  ansible.builtin.set_fact:
+    sd_preservation_native_zram: >-
+      {{ ('rpi-swap' in ansible_facts.packages) or
+         ('systemd-zram-generator' in ansible_facts.packages) }}
 
-- name: Enable and start zramswap
-  ansible.builtin.systemd:
-    name: zramswap.service
-    enabled: true
-    state: started
-    daemon_reload: true
+- name: Use system zram swap
+  when: sd_preservation_native_zram | bool
+  block:
+    - name: Disable conflicting zram-tools service
+      ansible.builtin.systemd:
+        name: zramswap.service
+        enabled: false
+        state: stopped
+      when: "'zramswap.service' in ansible_facts.services"
+
+    - name: Create rpi-swap drop-in directory
+      ansible.builtin.file:
+        path: /etc/rpi/swap.conf.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      when: "'rpi-swap' in ansible_facts.packages"
+
+    - name: Configure rpi-swap to keep swap in RAM
+      ansible.builtin.copy:
+        dest: /etc/rpi/swap.conf.d/10-weather-pi-sd.conf
+        content: |
+          # Managed by Ansible for weather-pi.
+          # Keep swap in compressed RAM instead of writing pages back to the SD card.
+          [Main]
+          Mechanism=zram
+        owner: root
+        group: root
+        mode: "0644"
+      when: "'rpi-swap' in ansible_facts.packages"
+
+- name: Install and configure zram-tools without system zram swap
+  when: not (sd_preservation_native_zram | bool)
+  block:
+    - name: Install zram-tools
+      ansible.builtin.apt:
+        name: zram-tools
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Configure zram swap
+      ansible.builtin.template:
+        src: zramswap.j2
+        dest: /etc/default/zramswap
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart zramswap
+
+    - name: Enable and start zramswap
+      ansible.builtin.systemd:
+        name: zramswap.service
+        enabled: true
+        state: started
+        daemon_reload: true
 
 - name: Disable swap file service on the SD card
   ansible.builtin.systemd:
