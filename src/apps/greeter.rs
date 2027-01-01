@@ -31,6 +31,10 @@ const PING_TIMEOUT: Duration = Duration::from_millis(1_500);
 const PING_SPAWN_RETRY_DELAY: Duration = Duration::from_secs(120);
 /// How long to batch simultaneous network events.
 const EVENT_BATCH_TIMEOUT: Duration = Duration::from_millis(300);
+/// Watched address that shows Kim's greeting.
+const KIM_IP: Ipv4Addr = Ipv4Addr::new(192, 168, 178, 21);
+/// Watched address that shows Lukas's greeting when Kim is absent.
+const LUKAS_IP: Ipv4Addr = Ipv4Addr::new(192, 168, 178, 26);
 
 /// Configuration for the greeter app (`greeter.toml`).
 #[derive(Debug, Default, serde_derive::Deserialize, PartialEq, Eq)]
@@ -49,7 +53,7 @@ impl GreeterConfig {
     #[must_use]
     pub fn simulator_default() -> Self {
         Self {
-            watched_ips: vec![Ipv4Addr::new(192, 168, 178, 29)],
+            watched_ips: vec![KIM_IP, LUKAS_IP],
             heart_bmp_path: "./assets/heart_full.bmp".to_owned(),
             steps: 10,
         }
@@ -272,12 +276,13 @@ fn clear_frame<D: Display>(display: &mut D) -> Result<(), AppError> {
 /// Draws the greeting text onto any draw target.
 pub fn render_greeting<D: DrawTarget<Color = BinaryColor, Error = Infallible>>(
     target: &mut D,
+    text: &str,
 ) -> Result<(), AppError> {
     target.clear(BinaryColor::Off)?;
     let font = u8g2_fonts::FontRenderer::new::<u8g2_fonts::fonts::u8g2_font_fub25_tr>();
     let text_position = target.bounding_box().center();
     font.render_aligned(
-        "Hallo\nKim!",
+        text,
         text_position,
         u8g2_fonts::types::VerticalPosition::Center,
         u8g2_fonts::types::HorizontalAlignment::Center,
@@ -331,6 +336,17 @@ fn apply_event(state: &mut GreeterState, event: NetworkEvent) -> bool {
     state.handle_event(event)
 }
 
+/// Picks the greeting for the currently connected watched addresses.
+fn greeting(connected_ips: &[Ipv4Addr]) -> Option<&'static str> {
+    if connected_ips.contains(&KIM_IP) {
+        Some("Hallo\nKim!")
+    } else if connected_ips.contains(&LUKAS_IP) {
+        Some("Hallo\nLukas!")
+    } else {
+        None
+    }
+}
+
 fn render_state<D: Display>(
     display: &mut D,
     state: &GreeterState,
@@ -338,18 +354,15 @@ fn render_state<D: Display>(
     seed: u64,
     steps: u64,
 ) -> Result<(), AppError> {
-    if state.connected_ips().is_empty() {
+    let Some(greeting) = greeting(state.connected_ips()) else {
         clear_frame(display)?;
         return Ok(());
-    }
-    if state.connected_ips().len() != 1 {
-        return Ok(());
-    }
+    };
 
     clear_frame(display)?;
     {
         let mut target = display.target();
-        render_greeting(&mut target)?;
+        render_greeting(&mut target, greeting)?;
     }
     display.present();
 
@@ -416,8 +429,8 @@ mod tests {
 
     use super::{
         DEBOUNCE_THRESHOLD, GreeterConfig, GreeterState, NetworkEvent, NetworkEventType,
-        PingDebouncer, render_full_heart, render_greeting, render_reveal_step, render_state,
-        spawn_watchdog,
+        PingDebouncer, greeting, render_full_heart, render_greeting, render_reveal_step,
+        render_state, spawn_watchdog,
     };
     use crate::{
         apps::AppConfig,
@@ -452,7 +465,7 @@ mod tests {
     fn sample_config_parses() {
         let config = sample_config();
 
-        assert_eq!(config.watched_ips.len(), 1);
+        assert_eq!(config.watched_ips, [ip(21), ip(26)]);
         assert!(config.steps > 0);
         assert_ne!(config.heart_bmp_path, "");
     }
@@ -460,7 +473,7 @@ mod tests {
     #[test]
     fn simulator_default_is_usable() {
         let config = GreeterConfig::simulator_default();
-        assert_eq!(config.watched_ips.len(), 1);
+        assert_eq!(config.watched_ips, [ip(21), ip(26)]);
         assert!(config.steps > 0);
         assert_ne!(config.heart_bmp_path, "");
     }
@@ -524,8 +537,16 @@ mod tests {
     #[test]
     fn renders_greeting_to_a_draw_target() {
         let mut display = MockDisplay::new(250, 122);
-        render_greeting(&mut display).unwrap();
+        render_greeting(&mut display, "Hallo\nLukas!").unwrap();
         assert!(display.lit_pixels() > 0);
+    }
+
+    #[test]
+    fn greeting_prioritizes_kim_and_falls_back_to_blank() {
+        assert_eq!(greeting(&[]), None);
+        assert_eq!(greeting(&[ip(26)]), Some("Hallo\nLukas!"));
+        assert_eq!(greeting(&[ip(21)]), Some("Hallo\nKim!"));
+        assert_eq!(greeting(&[ip(21), ip(26)]), Some("Hallo\nKim!"));
     }
 
     #[test]
@@ -600,7 +621,7 @@ mod tests {
     fn connected_state_draws_greeting_and_animation() {
         let mut state = GreeterState::default();
         assert!(state.handle_event(NetworkEvent {
-            ip: ip(10),
+            ip: ip(26),
             ev: NetworkEventType::Connected,
         }));
         let mut display = MockDisplay::new(250, 122);
@@ -612,7 +633,7 @@ mod tests {
     }
 
     #[test]
-    fn multiple_connected_ips_skip_rendering() {
+    fn connected_unknown_ips_clear_display() {
         let mut state = GreeterState::default();
         for last in [10, 11] {
             assert!(state.handle_event(NetworkEvent {
@@ -623,7 +644,7 @@ mod tests {
         let mut display = MockDisplay::new(250, 122);
         let bitmap = test_bitmap();
         render_state(&mut display, &state, &bitmap, 7, 2).unwrap();
-        assert_eq!(display.presents(), 0);
+        assert_eq!(display.presents(), 1);
         assert_eq!(display.lit_pixels(), 0);
     }
 }
