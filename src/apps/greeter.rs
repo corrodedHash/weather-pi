@@ -456,11 +456,11 @@ steps = 2
 heart_bmp_path = "./assets/heart_full.bmp"
 
 [[watched_ips]]
-ip = "192.168.178.26"
+ip = "192.168.178.21"
 name = "Lukas"
 
 [[watched_ips]]
-ip = "192.168.178.21"
+ip = "192.168.178.26"
 name = "Kim"
 "#;
 
@@ -503,14 +503,14 @@ name = "Kim"
         assert_eq!(
             config.watched_ips[0],
             WatchedIp {
-                ip: ip(26),
+                ip: ip(21),
                 name: "Lukas".to_owned(),
             }
         );
         assert_eq!(
             config.watched_ips[1],
             WatchedIp {
-                ip: ip(21),
+                ip: ip(26),
                 name: "Kim".to_owned(),
             }
         );
@@ -591,42 +591,42 @@ name = "Kim"
         let config = sample_config();
         assert_eq!(greeting(&config, &[]), None);
         assert_eq!(
-            greeting(&config, &[ip(26)]),
+            greeting(&config, &[ip(21)]),
             Some("Hallo\nLukas!".to_owned())
         );
-        assert_eq!(greeting(&config, &[ip(21)]), Some("Hallo\nKim!".to_owned()));
+        assert_eq!(greeting(&config, &[ip(26)]), Some("Hallo\nKim!".to_owned()));
         assert_eq!(
-            greeting(&config, &[ip(21), ip(26)]),
+            greeting(&config, &[ip(26), ip(21)]),
             Some("Hallo\nLukas!".to_owned())
         );
 
         let reordered = GreeterConfig {
             watched_ips: vec![
                 WatchedIp {
-                    ip: ip(21),
+                    ip: ip(26),
                     name: "Kim".to_owned(),
                 },
                 WatchedIp {
-                    ip: ip(26),
+                    ip: ip(21),
                     name: "Lukas".to_owned(),
                 },
             ],
             ..sample_config()
         };
         assert_eq!(
-            greeting(&reordered, &[ip(21), ip(26)]),
+            greeting(&reordered, &[ip(26), ip(21)]),
             Some("Hallo\nKim!".to_owned())
         );
 
         let renamed = GreeterConfig {
             watched_ips: vec![WatchedIp {
-                ip: ip(21),
+                ip: ip(26),
                 name: "Alex".to_owned(),
             }],
             ..sample_config()
         };
         assert_eq!(
-            greeting(&renamed, &[ip(21)]),
+            greeting(&renamed, &[ip(26)]),
             Some("Hallo\nAlex!".to_owned())
         );
     }
@@ -734,7 +734,7 @@ name = "Kim"
     fn connected_state_draws_greeting_and_animation() {
         let mut state = GreeterState::default();
         assert!(state.handle_event(NetworkEvent {
-            ip: ip(26),
+            ip: ip(21),
             ev: NetworkEventType::Connected,
         }));
         let mut display = MockDisplay::new(250, 122);
