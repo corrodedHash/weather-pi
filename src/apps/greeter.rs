@@ -500,15 +500,15 @@ mod tests {
         assert_eq!(
             config.watched_ips[0],
             WatchedIp {
-                ip: ip(21),
-                name: "Kim".to_owned(),
+                ip: ip(26),
+                name: "Lukas".to_owned(),
             }
         );
         assert_eq!(
             config.watched_ips[1],
             WatchedIp {
-                ip: ip(26),
-                name: "Lukas".to_owned(),
+                ip: ip(21),
+                name: "Kim".to_owned(),
             }
         );
         assert!(config.steps > 0);
@@ -598,25 +598,25 @@ mod tests {
         assert_eq!(greeting(&config, &[ip(21)]), Some("Hallo\nKim!".to_owned()));
         assert_eq!(
             greeting(&config, &[ip(21), ip(26)]),
-            Some("Hallo\nKim!".to_owned())
+            Some("Hallo\nLukas!".to_owned())
         );
 
         let reordered = GreeterConfig {
             watched_ips: vec![
                 WatchedIp {
-                    ip: ip(26),
-                    name: "Lukas".to_owned(),
-                },
-                WatchedIp {
                     ip: ip(21),
                     name: "Kim".to_owned(),
+                },
+                WatchedIp {
+                    ip: ip(26),
+                    name: "Lukas".to_owned(),
                 },
             ],
             ..sample_config()
         };
         assert_eq!(
             greeting(&reordered, &[ip(21), ip(26)]),
-            Some("Hallo\nLukas!".to_owned())
+            Some("Hallo\nKim!".to_owned())
         );
 
         let renamed = GreeterConfig {

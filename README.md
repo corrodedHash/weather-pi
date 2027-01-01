@@ -168,12 +168,12 @@ steps = 100
 heart_bmp_path = "/usr/share/weather-pi/heart_full.bmp"
 
 [[watched_ips]]
-ip = "192.168.178.21"
-name = "Kim"
-
-[[watched_ips]]
 ip = "192.168.178.26"
 name = "Lukas"
+
+[[watched_ips]]
+ip = "192.168.178.21"
+name = "Kim"
 ```
 
 When several watched addresses are connected, the first matching entry wins.
