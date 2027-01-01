@@ -1,0 +1,3 @@
+---
+# Pin Python so Mitogen skips its slow interpreter discovery on the Pi.
+ansible_python_interpreter: /usr/bin/python3
