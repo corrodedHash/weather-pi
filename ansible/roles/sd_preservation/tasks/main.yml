@@ -1,15 +1,41 @@
 ---
-- name: Gather service facts
-  ansible.builtin.service_facts:
+- name: Find installed swap package metadata
+  ansible.builtin.find:
+    paths:
+      - /var/lib/dpkg/info
+    patterns:
+      - "rpi-swap.list"
+      - "rpi-swap:*.list"
+      - "systemd-zram-generator.list"
+      - "systemd-zram-generator:*.list"
+  register: sd_preservation_swap_package_files
 
-- name: Gather package facts
-  ansible.builtin.package_facts:
+- name: Find zram and swap service units
+  ansible.builtin.find:
+    paths:
+      - /etc/systemd/system
+      - /usr/lib/systemd/system
+      - /lib/systemd/system
+    patterns:
+      - zramswap.service
+      - dphys-swapfile.service
+  register: sd_preservation_swap_unit_files
 
 - name: Determine whether the system already provides zram swap
   ansible.builtin.set_fact:
-    sd_preservation_native_zram: >-
-      {{ ('rpi-swap' in ansible_facts.packages) or
-         ('systemd-zram-generator' in ansible_facts.packages) }}
+    sd_preservation_native_zram: "{{ sd_preservation_swap_package_files.matched > 0 }}"
+    sd_preservation_has_rpi_swap: >-
+      {{ sd_preservation_swap_package_files.files
+         | map(attribute='path')
+         | map('basename')
+         | select('match', '^rpi-swap(:.*)?\.list$')
+         | list | length > 0 }}
+    sd_preservation_installed_services: >-
+      {{ sd_preservation_swap_unit_files.files
+         | map(attribute='path')
+         | map('basename')
+         | unique
+         | list }}
 
 - name: Use system zram swap
   when: sd_preservation_native_zram | bool
@@ -19,7 +45,7 @@
         name: zramswap.service
         enabled: false
         state: stopped
-      when: "'zramswap.service' in ansible_facts.services"
+      when: "'zramswap.service' in sd_preservation_installed_services"
 
     - name: Create rpi-swap drop-in directory
       ansible.builtin.file:
@@ -28,7 +54,7 @@
         owner: root
         group: root
         mode: "0755"
-      when: "'rpi-swap' in ansible_facts.packages"
+      when: sd_preservation_has_rpi_swap | bool
 
     - name: Configure rpi-swap to keep swap in RAM
       ansible.builtin.copy:
@@ -41,7 +67,7 @@
         owner: root
         group: root
         mode: "0644"
-      when: "'rpi-swap' in ansible_facts.packages"
+      when: sd_preservation_has_rpi_swap | bool
 
 - name: Install and configure zram-tools without system zram swap
   when: not (sd_preservation_native_zram | bool)
@@ -74,7 +100,7 @@
     name: dphys-swapfile.service
     enabled: false
     state: stopped
-  when: "'dphys-swapfile.service' in ansible_facts.services"
+  when: "'dphys-swapfile.service' in sd_preservation_installed_services"
 
 - name: Create journald drop-in directory
   ansible.builtin.file:
@@ -163,10 +189,18 @@
       defaults,noatime,nosuid,nodev,mode=1777,size={{ sd_preservation_var_tmp_size }} 0 0
     backup: true
 
-- name: Gather active mounts
-  ansible.builtin.mount_facts:
-    sources:
-      - /proc/mounts
+- name: Read active mounts
+  ansible.builtin.slurp:
+    src: /proc/mounts
+  register: sd_preservation_mounts_raw
+
+- name: Find active tmpfs mount points
+  ansible.builtin.set_fact:
+    sd_preservation_active_tmpfs: >-
+      {{ (sd_preservation_mounts_raw.content | b64decode).splitlines()
+         | select('match', '^\S+\s+\S+\s+tmpfs\s')
+         | map('regex_replace', '^\S+\s+(\S+)\s+tmpfs\s.*$', '\1')
+         | list }}
 
 - name: Mount tmpfs entries from /etc/fstab
   # No ansible-core mount action module; keep the minimal mount command.
@@ -178,4 +212,4 @@
     - /tmp
     - /var/tmp
   changed_when: true
-  when: "ansible_facts.mount_points.get(item, {}).get('fstype') != 'tmpfs'"
+  when: item not in sd_preservation_active_tmpfs
