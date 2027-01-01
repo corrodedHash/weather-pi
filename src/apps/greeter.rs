@@ -24,8 +24,6 @@ use crate::{
 /// Number of identical failed/successful pings before a state change is
 /// reported, after the initial state has been established.
 const DEBOUNCE_THRESHOLD: u8 = 5;
-/// How long to sleep between polling `ping` children.
-const PING_POLL_INTERVAL: Duration = Duration::from_millis(300);
 /// How long to pause before retrying after failing to spawn `ping`.
 const PING_SPAWN_RETRY_DELAY: Duration = Duration::from_secs(120);
 /// How long to batch simultaneous network events.
@@ -208,9 +206,10 @@ pub fn spawn_watchdog(
         .iter()
         .map(|ip| {
             let mut command = Command::new("ping");
+            // Phone Wi-Fi power save can delay replies by up to ~750 ms.
             command
                 .arg("-c1")
-                .arg("-W0.2")
+                .arg("-W2")
                 .arg(ip.to_string())
                 .stdout(Stdio::piped());
             command
@@ -222,7 +221,7 @@ pub fn spawn_watchdog(
         .name("ping-watchdog".to_owned())
         .spawn(move || {
             loop {
-                let mut children = match ping_commands
+                let children = match ping_commands
                     .iter_mut()
                     .map(Command::spawn)
                     .collect::<io::Result<Vec<Child>>>()
@@ -235,18 +234,6 @@ pub fn spawn_watchdog(
                         continue;
                     }
                 };
-
-                let mut wait_count = 0;
-                while children
-                    .iter_mut()
-                    .any(|child| child.try_wait().is_ok_and(|status| status.is_none()))
-                {
-                    if wait_count > 0 {
-                        tracing::info!("Waiting for pings #{wait_count}");
-                    }
-                    wait_count += 1;
-                    thread::sleep(PING_POLL_INTERVAL);
-                }
 
                 for (index, mut child) in children.into_iter().enumerate() {
                     let status = match child.wait() {
