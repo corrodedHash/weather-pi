@@ -46,10 +46,17 @@
 
 - name: Generate reverse-ssh identity
   ansible.builtin.command:
-    cmd: >-
-      ssh-keygen -q -t ed25519 -N ''
-      -C reverse-ssh@{{ inventory_hostname }}
-      -f {{ reverse_ssh_identity_file }}
+    argv:
+      - ssh-keygen
+      - -q
+      - -t
+      - ed25519
+      - -N
+      - ""
+      - -C
+      - "reverse-ssh@{{ inventory_hostname }}"
+      - -f
+      - "{{ reverse_ssh_identity_file }}"
     creates: "{{ reverse_ssh_identity_file }}"
   when: not reverse_ssh_identity_stat.stat.exists
 

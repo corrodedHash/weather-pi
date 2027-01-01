@@ -5,6 +5,7 @@
   gather_facts: false
 
   pre_tasks:
+    # The target image may not ship Python 3; Ansible modules cannot run before this.
     - name: Ensure Python 3 is available for Ansible modules
       ansible.builtin.raw: |
         if ! command -v python3 >/dev/null 2>&1; then
