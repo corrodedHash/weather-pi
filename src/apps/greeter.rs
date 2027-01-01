@@ -451,6 +451,19 @@ pub fn run<D: Display>(
 mod tests {
     use std::{net::Ipv4Addr, path::Path};
 
+    const TEST_TOML: &str = r#"
+steps = 2
+heart_bmp_path = "./assets/heart_full.bmp"
+
+[[watched_ips]]
+ip = "192.168.178.26"
+name = "Lukas"
+
+[[watched_ips]]
+ip = "192.168.178.21"
+name = "Kim"
+"#;
+
     use super::{
         DEBOUNCE_THRESHOLD, GreeterConfig, GreeterState, NetworkEvent, NetworkEventType,
         PingDebouncer, WatchedIp, greeting, render_full_heart, render_greeting, render_reveal_step,
@@ -475,21 +488,11 @@ mod tests {
 
     fn sample_config() -> GreeterConfig {
         config::Config::builder()
-            .add_source(config::File::from_str(
-                include_str!("../../assets/greeter.toml"),
-                config::FileFormat::Toml,
-            ))
+            .add_source(config::File::from_str(TEST_TOML, config::FileFormat::Toml))
             .build()
             .unwrap()
             .try_deserialize::<GreeterConfig>()
             .unwrap()
-    }
-
-    fn test_config() -> GreeterConfig {
-        GreeterConfig {
-            steps: 2,
-            ..sample_config()
-        }
     }
 
     #[test]
@@ -511,7 +514,7 @@ mod tests {
                 name: "Kim".to_owned(),
             }
         );
-        assert!(config.steps > 0);
+        assert_eq!(config.steps, 2);
         assert_ne!(config.heart_bmp_path, "");
     }
 
@@ -525,13 +528,9 @@ mod tests {
     }
 
     #[test]
-    fn simulator_default_uses_same_heart_asset_as_production() {
-        let production = sample_config();
+    fn simulator_default_uses_existing_heart_asset() {
         let simulator = GreeterConfig::simulator_default();
-        assert_eq!(
-            Path::new(&production.heart_bmp_path).file_name(),
-            Path::new(&simulator.heart_bmp_path).file_name()
-        );
+        assert!(Path::new(&simulator.heart_bmp_path).is_file());
     }
 
     #[test]
@@ -721,7 +720,7 @@ mod tests {
         render_state(
             &mut display,
             &GreeterState::default(),
-            &test_config(),
+            &sample_config(),
             &bitmap,
             7,
         )
@@ -740,7 +739,7 @@ mod tests {
         }));
         let mut display = MockDisplay::new(250, 122);
         let bitmap = test_bitmap();
-        render_state(&mut display, &state, &test_config(), &bitmap, 7).unwrap();
+        render_state(&mut display, &state, &sample_config(), &bitmap, 7).unwrap();
         assert_eq!(display.presents(), 5);
         assert_eq!(display.refresh(), RefreshMode::Quick);
         assert!(display.lit_pixels() > 0);
@@ -757,7 +756,7 @@ mod tests {
         }
         let mut display = MockDisplay::new(250, 122);
         let bitmap = test_bitmap();
-        render_state(&mut display, &state, &test_config(), &bitmap, 7).unwrap();
+        render_state(&mut display, &state, &sample_config(), &bitmap, 7).unwrap();
         assert_eq!(display.presents(), 1);
         assert_eq!(display.lit_pixels(), 0);
     }

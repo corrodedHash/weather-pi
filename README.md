@@ -160,21 +160,6 @@ The application reads its configuration from `/etc/weather-pi`:
 Releases before the rename used `/etc/skyscreen`; that directory is still read
 as a fallback with a deprecation warning for one release.
 
-`greeter.toml` lists watched addresses in greeting precedence order. Each entry
-has the IP to ping and the person's name:
-
-```toml
-steps = 100
-heart_bmp_path = "/usr/share/weather-pi/heart_full.bmp"
-
-[[watched_ips]]
-ip = "192.168.178.26"
-name = "Lukas"
-
-[[watched_ips]]
-ip = "192.168.178.21"
-name = "Kim"
-```
-
-When several watched addresses are connected, the first matching entry wins.
-When none are connected, the display stays blank.
+`greeter.toml` lists watched addresses in greeting precedence order as
+`[[watched_ips]]` entries with `ip` and `name` fields. The first connected entry
+wins; when none are connected the display stays blank.
