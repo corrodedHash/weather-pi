@@ -206,9 +206,10 @@ pub fn spawn_watchdog(
         .iter()
         .map(|ip| {
             let mut command = Command::new("ping");
+            // Phone Wi-Fi power save can delay replies by up to ~750 ms.
             command
                 .arg("-c1")
-                .arg("-W1")
+                .arg("-W2")
                 .arg(ip.to_string())
                 .stdout(Stdio::piped());
             command
