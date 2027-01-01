@@ -2,10 +2,10 @@
 # Rust itself is pinned by rust-toolchain.toml, which rustup, cargo, editors and
 # mise all honour. Only auxiliary tools are declared here.
 "aqua:cross-rs/cross" = "0.2.5"
-# pipx is declared here so the Ansible CLI is available to `mise run deploy`.
-# Mitogen is installed into the same environment and loaded by scripts/deploy.sh.
-"aqua:pypa/pipx" = "1.22.0"
-"pipx:ansible-core" = { version = "2.22.1", uvx = false, pipx_args = "--preinstall mitogen==0.3.55" }
+# uv powers the pipx/pypi backend for the Ansible tools. Mitogen is declared
+# as a dependency of ansible-core and loaded by scripts/deploy.sh.
+"aqua:astral-sh/uv" = "0.14.0"
+"pipx:ansible-core" = { version = "2.22.1", with = "mitogen==0.3.55" }
 "pipx:ansible-lint" = "26.11.1"
 
 [tasks.check]

@@ -14,17 +14,21 @@ die() {
 command -v ansible-playbook >/dev/null 2>&1 ||
     die "ansible-playbook is not installed; run 'mise install' first"
 
-ansible_playbook="$(command -v ansible-playbook)"
-if [[ "$(basename "$(readlink -f "$ansible_playbook")")" == "mise" ]] &&
-    command -v mise >/dev/null 2>&1; then
-    ansible_playbook="$(cd "$repo_root" && mise which ansible-playbook 2>/dev/null)" ||
-        die "could not resolve ansible-playbook through mise"
-fi
-ansible_playbook_path="$(readlink -f "$ansible_playbook" 2>/dev/null)" ||
-    die "could not resolve the ansible-playbook path"
-ansible_python="$(dirname "$ansible_playbook_path")/python"
-[[ -x "$ansible_python" ]] ||
-    die "could not find the Ansible Python interpreter at '$ansible_python'"
+resolve_ansible_python() {
+    local ansible_playbook
+    ansible_playbook="$(command -v ansible-playbook)"
+    if [[ "$(basename "$(readlink -f "$ansible_playbook")")" == "mise" ]] &&
+        command -v mise >/dev/null 2>&1; then
+        ansible_playbook="$(cd "$repo_root" && mise which ansible-playbook 2>/dev/null)" ||
+            die "could not resolve ansible-playbook through mise"
+    fi
+    ansible_playbook_path="$(readlink -f "$ansible_playbook" 2>/dev/null)" ||
+        die "could not resolve the ansible-playbook path"
+    ansible_python="$(dirname "$ansible_playbook_path")/python"
+    [[ -x "$ansible_python" ]] ||
+        die "could not find the Ansible Python interpreter at '$ansible_python'"
+}
+resolve_ansible_python
 
 find_mitogen_strategy_plugins() {
     "$ansible_python" -c \
@@ -33,9 +37,9 @@ find_mitogen_strategy_plugins() {
 
 mitogen_missing_hint="mitogen is not installed for Ansible; run 'mise install -f pipx:ansible-core'"
 if ! mitogen_strategy_plugins="$(find_mitogen_strategy_plugins)"; then
-    # mise does not reinstall a pipx tool when only its pipx_args change.
+    # mise does not reinstall a tool when only its options change.
     # Refresh the project's Ansible environment once so existing installs pick
-    # up the Mitogen preinstall pin from mise.toml.
+    # up the Mitogen dependency from mise.toml.
     if command -v mise >/dev/null 2>&1; then
         mise_ansible="$(cd "$repo_root" && mise which ansible-playbook 2>/dev/null || true)"
         if [[ -n "$mise_ansible" ]] &&
@@ -43,6 +47,7 @@ if ! mitogen_strategy_plugins="$(find_mitogen_strategy_plugins)"; then
             echo "deploy.sh: refreshing pipx:ansible-core to install mitogen" >&2
             (cd "$repo_root" && mise install -f pipx:ansible-core >&2) ||
                 die "$mitogen_missing_hint"
+            resolve_ansible_python
             mitogen_strategy_plugins="$(find_mitogen_strategy_plugins)" ||
                 die "$mitogen_missing_hint"
         else
