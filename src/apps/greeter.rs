@@ -21,9 +21,12 @@ use crate::{
     effects::{alpha_display::make_alpha_display, hash_display::make_hash_display},
 };
 
-/// Number of identical failed/successful pings before a state change is
-/// reported, after the initial state has been established.
-const DEBOUNCE_THRESHOLD: u8 = 5;
+/// Number of consecutive differing ping results required before a state change
+/// is reported, after the initial state has been established.
+const DEBOUNCE_THRESHOLD: u8 = 3;
+/// How long to wait for a ping reply. Phone Wi-Fi power save can delay replies
+/// by up to ~750 ms.
+const PING_TIMEOUT: Duration = Duration::from_millis(1_500);
 /// How long to pause before retrying after failing to spawn `ping`.
 const PING_SPAWN_RETRY_DELAY: Duration = Duration::from_secs(120);
 /// How long to batch simultaneous network events.
@@ -162,7 +165,7 @@ impl PingDebouncer {
             }
             Some(_) => {
                 entry.debounce_count = entry.debounce_count.saturating_add(1);
-                if entry.debounce_count > DEBOUNCE_THRESHOLD {
+                if entry.debounce_count >= DEBOUNCE_THRESHOLD {
                     entry.debounce_count = 0;
                     true
                 } else {
@@ -206,10 +209,9 @@ pub fn spawn_watchdog(
         .iter()
         .map(|ip| {
             let mut command = Command::new("ping");
-            // Phone Wi-Fi power save can delay replies by up to ~750 ms.
             command
                 .arg("-c1")
-                .arg("-W2")
+                .arg(format!("-W{}", PING_TIMEOUT.as_secs_f64()))
                 .arg(ip.to_string())
                 .stdout(Stdio::piped());
             command
@@ -413,8 +415,9 @@ mod tests {
     use std::{net::Ipv4Addr, path::Path};
 
     use super::{
-        GreeterConfig, GreeterState, NetworkEvent, NetworkEventType, PingDebouncer,
-        render_full_heart, render_greeting, render_reveal_step, render_state, spawn_watchdog,
+        DEBOUNCE_THRESHOLD, GreeterConfig, GreeterState, NetworkEvent, NetworkEventType,
+        PingDebouncer, render_full_heart, render_greeting, render_reveal_step, render_state,
+        spawn_watchdog,
     };
     use crate::{
         apps::AppConfig,
@@ -506,7 +509,7 @@ mod tests {
         );
         assert_eq!(debouncer.observe(0, true), None);
 
-        for _ in 0..5 {
+        for _ in 0..(DEBOUNCE_THRESHOLD - 1) {
             assert_eq!(debouncer.observe(0, false), None);
         }
         assert_eq!(
