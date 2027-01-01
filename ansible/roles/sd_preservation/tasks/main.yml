@@ -93,26 +93,30 @@
     mode: "0644"
   notify: Restart systemd-journald
 
+- name: Read /etc/fstab
+  ansible.builtin.slurp:
+    src: "{{ sd_preservation_fstab_path }}"
+  register: sd_preservation_fstab_raw
+
 - name: Find ext4 root entry in /etc/fstab
-  ansible.builtin.command:
-    cmd: >-
-      awk '$2 == "/" && $3 == "ext4" { print; exit }'
-      {{ sd_preservation_fstab_path }}
-  register: sd_preservation_root_fstab
-  changed_when: false
-  failed_when: false
+  ansible.builtin.set_fact:
+    sd_preservation_root_fstab_line: >-
+      {{ (sd_preservation_fstab_raw.content | b64decode).splitlines()
+         | select('search', '^\s*[^#\s]\S*\s+/\s+ext4\s+')
+         | first
+         | default('') }}
 
 - name: Require an ext4 root entry in /etc/fstab
   ansible.builtin.assert:
     that:
-      - sd_preservation_root_fstab.stdout | length > 0
+      - sd_preservation_root_fstab_line | length > 0
     fail_msg: >-
       No ext4 entry for / found in {{ sd_preservation_fstab_path }};
       refusing to guess root mount options.
 
 - name: Read root mount options
   ansible.builtin.set_fact:
-    sd_preservation_root_fstab_options: "{{ sd_preservation_root_fstab.stdout.split()[3] }}"
+    sd_preservation_root_fstab_options: "{{ sd_preservation_root_fstab_line.split()[3] }}"
 
 - name: Add noatime to root mount options
   ansible.builtin.replace:
@@ -159,18 +163,19 @@
       defaults,noatime,nosuid,nodev,mode=1777,size={{ sd_preservation_var_tmp_size }} 0 0
     backup: true
 
-- name: Check whether tmpfs mounts are active
-  ansible.builtin.command:
-    cmd: "findmnt --noheadings --output FSTYPE --target {{ item }}"
+- name: Gather active mounts
+  ansible.builtin.mount_facts:
+    sources:
+      - /proc/mounts
+
+- name: Mount tmpfs entries from /etc/fstab
+  # No ansible-core mount action module; keep the minimal mount command.
+  ansible.builtin.command: # noqa: command-instead-of-module
+    argv:
+      - mount
+      - "{{ item }}"
   loop:
     - /tmp
     - /var/tmp
-  register: sd_preservation_tmpfs_checks
-  changed_when: false
-  failed_when: false
-
-- name: Mount tmpfs entries from /etc/fstab
-  ansible.builtin.command:
-    cmd: "mount {{ item.item }}"
-  loop: "{{ sd_preservation_tmpfs_checks.results }}"
-  when: item.stdout | trim != 'tmpfs'
+  changed_when: true
+  when: "ansible_facts.mount_points.get(item, {}).get('fstype') != 'tmpfs'"

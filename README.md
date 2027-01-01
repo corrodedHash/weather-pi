@@ -38,7 +38,8 @@ accepts SSH on first boot without a custom image build.
 
 ```sh
 mise install
-mise run check        # cargo fmt --check, clippy and tests
+mise run check        # cargo fmt/clippy/tests and Ansible lint
+mise run lint:ansible # ansible-lint plus the command/raw allowlist
 mise run sim          # run the greeter on the desktop simulator
 mise run build:armv6  # release binary for armv6/armv7 (Pi Zero W, armhf)
 mise run deploy       # provision the Pi over SSH with Ansible

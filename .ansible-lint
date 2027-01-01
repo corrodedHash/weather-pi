@@ -1,0 +1,8 @@
+---
+profile: production
+strict: true
+enable_list:
+  - only-builtins
+  - command-allowlist
+rulesdir:
+  - ./ansible/lint_rules

@@ -5,10 +5,16 @@
 # pipx is declared here so the Ansible CLI is available to `mise run deploy`.
 "aqua:pypa/pipx" = "1.22.0"
 "pipx:ansible-core" = "2.22.1"
+"pipx:ansible-lint" = "26.11.1"
 
 [tasks.check]
 description = "Format, lint and test the application"
-run = "cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo clippy --all-targets --all-features -- -D warnings && cargo test --all-targets"
+run = "cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo clippy --all-targets --all-features -- -D warnings && cargo test --all-targets && mise run lint:ansible"
+
+[tasks."lint:ansible"]
+description = "Lint Ansible playbooks and enforce the command/raw allowlist"
+dir = "ansible"
+run = "ansible-lint playbooks/weather-pi.yml"
 
 [tasks."build:armv6"]
 description = "Build the release binary for armv6/armv7 (Raspberry Pi Zero W, armhf)"

@@ -7,28 +7,22 @@
     update_cache: true
     cache_valid_time: 3600
 
-- name: Check whether hardware groups exist
-  ansible.builtin.command:
-    cmd: getent group {{ item }}
-  loop: "{{ weather_pi_hardware_groups }}"
-  register: weather_pi_group_checks
-  changed_when: false
-  failed_when: false
+- name: Read local groups
+  ansible.builtin.getent:
+    database: group
 
 - name: Set available hardware groups
   ansible.builtin.set_fact:
     weather_pi_available_groups: >-
-      {{ weather_pi_group_checks.results
-         | selectattr('rc', 'equalto', 0)
-         | map(attribute='item')
+      {{ weather_pi_hardware_groups
+         | select('in', ansible_facts.getent_group.keys() | list)
          | list }}
 
 - name: Check for an existing weather-pi user
-  ansible.builtin.command:
-    cmd: getent passwd {{ weather_pi_service_user }}
-  register: weather_pi_user_check
-  changed_when: false
-  failed_when: false
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ weather_pi_service_user }}"
+    fail_key: false
 
 - name: Create weather-pi service group
   ansible.builtin.group:
@@ -44,7 +38,7 @@
     home: /var/lib/weather-pi
     create_home: true
     shell: /usr/sbin/nologin
-  when: weather_pi_user_check.rc != 0
+  when: ansible_facts.getent_passwd[weather_pi_service_user] is none
 
 - name: Add weather-pi user to hardware groups
   ansible.builtin.user:
@@ -75,16 +69,16 @@
     fail_msg: >-
       No boot configuration found in {{ weather_pi_boot_config_paths | join(', ') }}
 
+- name: Read the boot configuration
+  ansible.builtin.slurp:
+    src: "{{ weather_pi_boot_config }}"
+  register: weather_pi_boot_config_raw
+
 - name: Check whether SPI is already enabled
-  ansible.builtin.command:
-    argv:
-      - grep
-      - -Eq
-      - '^[[:space:]]*dtparam=spi=on[[:space:]]*$'
-      - "{{ weather_pi_boot_config }}"
-  register: weather_pi_spi_check
-  changed_when: false
-  failed_when: false
+  ansible.builtin.set_fact:
+    weather_pi_spi_enabled: >-
+      {{ (weather_pi_boot_config_raw.content | b64decode)
+         is search('(?m)^[ \t]*dtparam=spi=on[ \t]*$') }}
 
 - name: Enable SPI in the boot configuration
   ansible.builtin.blockinfile:
@@ -94,7 +88,7 @@
     block: |
       [all]
       dtparam=spi=on
-  when: weather_pi_spi_check.rc != 0
+  when: not weather_pi_spi_enabled
   notify: Reboot to apply boot configuration
 
 - name: Apply boot configuration changes before continuing

@@ -10,6 +10,11 @@
     state: restarted
 
 - name: Remount root filesystem
-  ansible.builtin.command:
-    cmd: mount -o remount /
+  # No ansible-core remount action module; keep the minimal mount command.
+  ansible.builtin.command: # noqa: command-instead-of-module
+    argv:
+      - mount
+      - -o
+      - remount
+      - /
   changed_when: true

@@ -15,7 +15,10 @@ The Raspberry Pi build uses the real EPD backend on `target_arch = "arm"`.
 ## Commands and toolchain
 
 - `mise run check` — `cargo fmt --check`, clippy with and without
-  `--all-features` (both `-D warnings`), and `cargo test --all-targets`.
+  `--all-features` (both `-D warnings`), `cargo test --all-targets`, and
+  `mise run lint:ansible`.
+- `mise run lint:ansible` — run `ansible-lint` in the `ansible/` directory,
+  including the `command-allowlist` rule for `command`/`shell`/`raw` usage.
 - `mise run sim` — run the greeter in the desktop simulator (`--features
   simulator`).
 - `mise run build:armv6` — cross-build the release binary for the Pi
@@ -125,3 +128,7 @@ finishing.
   deprecation release removes it.
 - Keep `assets/*.toml`, the Ansible role, and `README.md` consistent when
   adding config keys, binaries, or assets.
+- Ansible tasks must use builtins instead of `command`, `shell` and `raw`.
+  `mise run lint:ansible` rejects unapproved uses; add a reviewed exception to
+  `ansible/lint_rules/command_allowlist.py` only when no builtin exists. Use
+  `argv` rather than `cmd` for remaining commands.
