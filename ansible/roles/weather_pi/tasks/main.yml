@@ -161,6 +161,7 @@
     owner: root
     group: root
     mode: "0644"
+  register: weather_pi_unit
   notify: Restart weather-pi
 
 - name: Enable and start weather-pi.service
@@ -168,4 +169,4 @@
     name: weather-pi.service
     enabled: true
     state: started
-    daemon_reload: true
+    daemon_reload: "{{ weather_pi_unit.changed }}"
