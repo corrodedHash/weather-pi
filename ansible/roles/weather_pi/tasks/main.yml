@@ -1,11 +1,16 @@
 ---
+- name: Check for the iputils-ping package
+  ansible.builtin.stat:
+    path: /var/lib/dpkg/info/iputils-ping.list
+  register: weather_pi_ping_package
+
 - name: Install runtime dependencies
   ansible.builtin.apt:
     name:
       - iputils-ping
     state: present
     update_cache: true
-    cache_valid_time: 3600
+  when: not weather_pi_ping_package.stat.exists
 
 - name: Read local groups
   ansible.builtin.getent:
@@ -161,6 +166,7 @@
     owner: root
     group: root
     mode: "0644"
+  register: weather_pi_unit
   notify: Restart weather-pi
 
 - name: Enable and start weather-pi.service
@@ -168,4 +174,4 @@
     name: weather-pi.service
     enabled: true
     state: started
-    daemon_reload: true
+    daemon_reload: "{{ weather_pi_unit.changed }}"
