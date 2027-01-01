@@ -12,9 +12,8 @@ WiFi/Bluetooth; the Elpida `B4432BBPA-1D-F` RAM is stacked on the BCM2835 SoC).
 - The deploy runs Ansible with
   [Mitogen](https://mitogen.networkgenomics.com/) to avoid starting a fresh
   Python interpreter for every task on the Pi. Mitogen is pinned in
-  `mise.toml` and installed into the `ansible-core` environment by
-  `mise install`; if `ansible-core` was already installed, run
-  `mise install -f pipx:ansible-core` once.
+  `mise.toml` as a dependency of `ansible-core` and installed into its
+  environment by `mise install`.
 - [rustup](https://rustup.rs/). `rust-toolchain.toml` pins the toolchain; the
   first build downloads it automatically.
 - SDL2 development libraries (`libsdl2-dev` or equivalent) for the desktop
