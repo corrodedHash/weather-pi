@@ -49,7 +49,7 @@ impl GreeterConfig {
     pub fn simulator_default() -> Self {
         Self {
             watched_ips: vec![Ipv4Addr::new(192, 168, 178, 29)],
-            heart_bmp_path: "./assets/heart.bmp".to_owned(),
+            heart_bmp_path: "./assets/heart_full.bmp".to_owned(),
             steps: 10,
         }
     }
@@ -423,7 +423,7 @@ pub fn run<D: Display>(
 
 #[cfg(test)]
 mod tests {
-    use std::net::Ipv4Addr;
+    use std::{net::Ipv4Addr, path::Path};
 
     use super::{
         GreeterConfig, GreeterState, NetworkEvent, NetworkEventType, PingDebouncer,
@@ -446,9 +446,8 @@ mod tests {
         tinybmp::Bmp::from_slice(include_bytes!("../../assets/heart.bmp")).unwrap()
     }
 
-    #[test]
-    fn sample_config_parses() {
-        let config = config::Config::builder()
+    fn sample_config() -> GreeterConfig {
+        config::Config::builder()
             .add_source(config::File::from_str(
                 include_str!("../../assets/greeter.toml"),
                 config::FileFormat::Toml,
@@ -456,7 +455,12 @@ mod tests {
             .build()
             .unwrap()
             .try_deserialize::<GreeterConfig>()
-            .unwrap();
+            .unwrap()
+    }
+
+    #[test]
+    fn sample_config_parses() {
+        let config = sample_config();
 
         assert_eq!(config.watched_ips.len(), 1);
         assert!(config.steps > 0);
@@ -469,6 +473,16 @@ mod tests {
         assert_eq!(config.watched_ips.len(), 1);
         assert!(config.steps > 0);
         assert_ne!(config.heart_bmp_path, "");
+    }
+
+    #[test]
+    fn simulator_default_uses_same_heart_asset_as_production() {
+        let production = sample_config();
+        let simulator = GreeterConfig::simulator_default();
+        assert_eq!(
+            Path::new(&production.heart_bmp_path).file_name(),
+            Path::new(&simulator.heart_bmp_path).file_name()
+        );
     }
 
     #[test]
