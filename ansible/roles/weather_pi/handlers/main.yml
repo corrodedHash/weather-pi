@@ -4,3 +4,8 @@
     name: weather-pi.service
     state: restarted
     daemon_reload: true
+
+- name: Reboot to apply boot configuration
+  ansible.builtin.reboot:
+    msg: Rebooting to apply weather-pi boot configuration
+    reboot_timeout: 300

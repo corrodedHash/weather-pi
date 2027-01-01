@@ -1,4 +1,12 @@
 ---
+- name: Install runtime dependencies
+  ansible.builtin.apt:
+    name:
+      - iputils-ping
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
 - name: Check whether hardware groups exist
   ansible.builtin.command:
     cmd: getent group {{ item }}
@@ -44,6 +52,53 @@
     groups: "{{ weather_pi_available_groups }}"
     append: true
   when: weather_pi_available_groups | length > 0
+
+- name: Find the boot configuration
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: "{{ weather_pi_boot_config_paths }}"
+  register: weather_pi_boot_config_stat
+
+- name: Select the boot configuration
+  ansible.builtin.set_fact:
+    weather_pi_boot_config: >-
+      {{ weather_pi_boot_config_stat.results
+         | selectattr('stat.exists')
+         | map(attribute='item')
+         | first
+         | default('') }}
+
+- name: Require a boot configuration file
+  ansible.builtin.assert:
+    that:
+      - weather_pi_boot_config | length > 0
+    fail_msg: >-
+      No boot configuration found in {{ weather_pi_boot_config_paths | join(', ') }}
+
+- name: Check whether SPI is already enabled
+  ansible.builtin.command:
+    argv:
+      - grep
+      - -Eq
+      - '^[[:space:]]*dtparam=spi=on[[:space:]]*$'
+      - "{{ weather_pi_boot_config }}"
+  register: weather_pi_spi_check
+  changed_when: false
+  failed_when: false
+
+- name: Enable SPI in the boot configuration
+  ansible.builtin.blockinfile:
+    path: "{{ weather_pi_boot_config }}"
+    marker: "# {mark} ANSIBLE MANAGED BLOCK weather-pi SPI"
+    insertafter: EOF
+    block: |
+      [all]
+      dtparam=spi=on
+  when: weather_pi_spi_check.rc != 0
+  notify: Reboot to apply boot configuration
+
+- name: Apply boot configuration changes before continuing
+  ansible.builtin.meta: flush_handlers
 
 - name: Create weather-pi configuration and asset directories
   ansible.builtin.file:
