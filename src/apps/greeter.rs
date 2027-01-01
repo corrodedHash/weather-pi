@@ -31,16 +31,21 @@ const PING_TIMEOUT: Duration = Duration::from_millis(1_500);
 const PING_SPAWN_RETRY_DELAY: Duration = Duration::from_secs(120);
 /// How long to batch simultaneous network events.
 const EVENT_BATCH_TIMEOUT: Duration = Duration::from_millis(300);
-/// Watched address that shows Kim's greeting.
-const KIM_IP: Ipv4Addr = Ipv4Addr::new(192, 168, 178, 21);
-/// Watched address that shows Lukas's greeting when Kim is absent.
-const LUKAS_IP: Ipv4Addr = Ipv4Addr::new(192, 168, 178, 26);
+
+/// A watched address and the person to greet when it connects.
+#[derive(Debug, serde_derive::Deserialize, PartialEq, Eq)]
+pub struct WatchedIp {
+    /// Address watched with `ping`.
+    pub ip: Ipv4Addr,
+    /// Person name shown in the greeting.
+    pub name: String,
+}
 
 /// Configuration for the greeter app (`greeter.toml`).
 #[derive(Debug, Default, serde_derive::Deserialize, PartialEq, Eq)]
 pub struct GreeterConfig {
-    /// Addresses watched with `ping`.
-    pub watched_ips: Vec<Ipv4Addr>,
+    /// Watched addresses and names, in greeting precedence order.
+    pub watched_ips: Vec<WatchedIp>,
     /// Path to the bitmap revealed when a watched address appears.
     pub heart_bmp_path: String,
     /// Number of reveal animation steps.
@@ -53,7 +58,10 @@ impl GreeterConfig {
     #[must_use]
     pub fn simulator_default() -> Self {
         Self {
-            watched_ips: vec![KIM_IP, LUKAS_IP],
+            watched_ips: vec![WatchedIp {
+                ip: Ipv4Addr::LOCALHOST,
+                name: "Simulator".to_owned(),
+            }],
             heart_bmp_path: "./assets/heart_full.bmp".to_owned(),
             steps: 10,
         }
@@ -69,6 +77,24 @@ impl AppConfig for GreeterConfig {
     fn validate(&self) -> Result<(), AppError> {
         if self.watched_ips.is_empty() {
             return Err("greeter config `watched_ips` must not be empty".into());
+        }
+        for (index, watched) in self.watched_ips.iter().enumerate() {
+            if watched.name.trim().is_empty() {
+                return Err(format!(
+                    "greeter config `watched_ips[{index}].name` must not be empty"
+                )
+                .into());
+            }
+            if self.watched_ips[..index]
+                .iter()
+                .any(|other| other.ip == watched.ip)
+            {
+                return Err(format!(
+                    "greeter config `watched_ips` contains duplicate IP {}",
+                    watched.ip
+                )
+                .into());
+            }
         }
         if self.steps == 0 {
             return Err("greeter config `steps` must be greater than zero".into());
@@ -337,24 +363,22 @@ fn apply_event(state: &mut GreeterState, event: NetworkEvent) -> bool {
 }
 
 /// Picks the greeting for the currently connected watched addresses.
-fn greeting(connected_ips: &[Ipv4Addr]) -> Option<&'static str> {
-    if connected_ips.contains(&KIM_IP) {
-        Some("Hallo\nKim!")
-    } else if connected_ips.contains(&LUKAS_IP) {
-        Some("Hallo\nLukas!")
-    } else {
-        None
-    }
+fn greeting(config: &GreeterConfig, connected_ips: &[Ipv4Addr]) -> Option<String> {
+    config
+        .watched_ips
+        .iter()
+        .find(|watched| connected_ips.contains(&watched.ip))
+        .map(|watched| format!("Hallo\n{}!", watched.name))
 }
 
 fn render_state<D: Display>(
     display: &mut D,
     state: &GreeterState,
+    config: &GreeterConfig,
     bitmap: &tinybmp::Bmp<'_, BinaryColor>,
     seed: u64,
-    steps: u64,
 ) -> Result<(), AppError> {
-    let Some(greeting) = greeting(state.connected_ips()) else {
+    let Some(greeting) = greeting(config, state.connected_ips()) else {
         clear_frame(display)?;
         return Ok(());
     };
@@ -362,15 +386,15 @@ fn render_state<D: Display>(
     clear_frame(display)?;
     {
         let mut target = display.target();
-        render_greeting(&mut target, greeting)?;
+        render_greeting(&mut target, &greeting)?;
     }
     display.present();
 
     display.set_refresh(RefreshMode::Quick);
-    for step in 1..=steps {
+    for step in 1..=config.steps {
         {
             let mut target = display.target();
-            render_reveal_step(&mut target, bitmap, seed, (u64::MAX / steps) * step)?;
+            render_reveal_step(&mut target, bitmap, seed, (u64::MAX / config.steps) * step)?;
         }
         display.present();
     }
@@ -419,7 +443,7 @@ pub fn run<D: Display>(
             continue;
         }
 
-        render_state(display, &state, &bitmap, seed, config.steps)?;
+        render_state(display, &state, config, &bitmap, seed)?;
     }
 }
 
@@ -429,7 +453,7 @@ mod tests {
 
     use super::{
         DEBOUNCE_THRESHOLD, GreeterConfig, GreeterState, NetworkEvent, NetworkEventType,
-        PingDebouncer, greeting, render_full_heart, render_greeting, render_reveal_step,
+        PingDebouncer, WatchedIp, greeting, render_full_heart, render_greeting, render_reveal_step,
         render_state, spawn_watchdog,
     };
     use crate::{
@@ -461,11 +485,32 @@ mod tests {
             .unwrap()
     }
 
+    fn test_config() -> GreeterConfig {
+        GreeterConfig {
+            steps: 2,
+            ..sample_config()
+        }
+    }
+
     #[test]
     fn sample_config_parses() {
         let config = sample_config();
 
-        assert_eq!(config.watched_ips, [ip(21), ip(26)]);
+        assert_eq!(config.watched_ips.len(), 2);
+        assert_eq!(
+            config.watched_ips[0],
+            WatchedIp {
+                ip: ip(21),
+                name: "Kim".to_owned(),
+            }
+        );
+        assert_eq!(
+            config.watched_ips[1],
+            WatchedIp {
+                ip: ip(26),
+                name: "Lukas".to_owned(),
+            }
+        );
         assert!(config.steps > 0);
         assert_ne!(config.heart_bmp_path, "");
     }
@@ -473,7 +518,8 @@ mod tests {
     #[test]
     fn simulator_default_is_usable() {
         let config = GreeterConfig::simulator_default();
-        assert_eq!(config.watched_ips, [ip(21), ip(26)]);
+        assert_eq!(config.watched_ips.len(), 1);
+        assert_ne!(config.watched_ips[0].name, "");
         assert!(config.steps > 0);
         assert_ne!(config.heart_bmp_path, "");
     }
@@ -542,11 +588,48 @@ mod tests {
     }
 
     #[test]
-    fn greeting_prioritizes_kim_and_falls_back_to_blank() {
-        assert_eq!(greeting(&[]), None);
-        assert_eq!(greeting(&[ip(26)]), Some("Hallo\nLukas!"));
-        assert_eq!(greeting(&[ip(21)]), Some("Hallo\nKim!"));
-        assert_eq!(greeting(&[ip(21), ip(26)]), Some("Hallo\nKim!"));
+    fn greeting_follows_configured_order_and_names() {
+        let config = sample_config();
+        assert_eq!(greeting(&config, &[]), None);
+        assert_eq!(
+            greeting(&config, &[ip(26)]),
+            Some("Hallo\nLukas!".to_owned())
+        );
+        assert_eq!(greeting(&config, &[ip(21)]), Some("Hallo\nKim!".to_owned()));
+        assert_eq!(
+            greeting(&config, &[ip(21), ip(26)]),
+            Some("Hallo\nKim!".to_owned())
+        );
+
+        let reordered = GreeterConfig {
+            watched_ips: vec![
+                WatchedIp {
+                    ip: ip(26),
+                    name: "Lukas".to_owned(),
+                },
+                WatchedIp {
+                    ip: ip(21),
+                    name: "Kim".to_owned(),
+                },
+            ],
+            ..sample_config()
+        };
+        assert_eq!(
+            greeting(&reordered, &[ip(21), ip(26)]),
+            Some("Hallo\nLukas!".to_owned())
+        );
+
+        let renamed = GreeterConfig {
+            watched_ips: vec![WatchedIp {
+                ip: ip(21),
+                name: "Alex".to_owned(),
+            }],
+            ..sample_config()
+        };
+        assert_eq!(
+            greeting(&renamed, &[ip(21)]),
+            Some("Hallo\nAlex!".to_owned())
+        );
     }
 
     #[test]
@@ -594,6 +677,30 @@ mod tests {
         };
         assert!(empty_ips.validate().is_err());
 
+        let empty_name = GreeterConfig {
+            watched_ips: vec![WatchedIp {
+                ip: ip(10),
+                name: "   ".to_owned(),
+            }],
+            ..GreeterConfig::simulator_default()
+        };
+        assert!(empty_name.validate().is_err());
+
+        let duplicate_ips = GreeterConfig {
+            watched_ips: vec![
+                WatchedIp {
+                    ip: ip(10),
+                    name: "Kim".to_owned(),
+                },
+                WatchedIp {
+                    ip: ip(10),
+                    name: "Lukas".to_owned(),
+                },
+            ],
+            ..GreeterConfig::simulator_default()
+        };
+        assert!(duplicate_ips.validate().is_err());
+
         let zero_steps = GreeterConfig {
             steps: 0,
             ..GreeterConfig::simulator_default()
@@ -611,7 +718,14 @@ mod tests {
     fn empty_state_clears_and_presents() {
         let mut display = MockDisplay::new(250, 122);
         let bitmap = test_bitmap();
-        render_state(&mut display, &GreeterState::default(), &bitmap, 7, 2).unwrap();
+        render_state(
+            &mut display,
+            &GreeterState::default(),
+            &test_config(),
+            &bitmap,
+            7,
+        )
+        .unwrap();
         assert_eq!(display.presents(), 1);
         assert_eq!(display.refresh(), RefreshMode::Full);
         assert_eq!(display.lit_pixels(), 0);
@@ -626,7 +740,7 @@ mod tests {
         }));
         let mut display = MockDisplay::new(250, 122);
         let bitmap = test_bitmap();
-        render_state(&mut display, &state, &bitmap, 7, 2).unwrap();
+        render_state(&mut display, &state, &test_config(), &bitmap, 7).unwrap();
         assert_eq!(display.presents(), 5);
         assert_eq!(display.refresh(), RefreshMode::Quick);
         assert!(display.lit_pixels() > 0);
@@ -643,7 +757,7 @@ mod tests {
         }
         let mut display = MockDisplay::new(250, 122);
         let bitmap = test_bitmap();
-        render_state(&mut display, &state, &bitmap, 7, 2).unwrap();
+        render_state(&mut display, &state, &test_config(), &bitmap, 7).unwrap();
         assert_eq!(display.presents(), 1);
         assert_eq!(display.lit_pixels(), 0);
     }
