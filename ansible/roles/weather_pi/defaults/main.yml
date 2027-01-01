@@ -6,3 +6,6 @@ weather_pi_service_group: weather-pi
 weather_pi_hardware_groups:
   - spi
   - gpio
+weather_pi_boot_config_paths:
+  - /boot/firmware/config.txt
+  - /boot/config.txt

@@ -93,6 +93,9 @@ mise run deploy
   `/tmp` and `/var/tmp`
 - `/etc/reverse-ssh/id_ed25519` (generated once if missing),
   `/etc/reverse-ssh/known_hosts` and `/etc/systemd/system/reverse-ssh.service`
+- `iputils-ping` for the greeter watchdog and the SPI overlay enabled via
+  `dtparam=spi=on` in `/boot/firmware/config.txt` (or `/boot/config.txt`); the
+  playbook reboots once when the boot configuration changes
 
 It enables and starts `weather-pi.service`, `reverse-ssh.service`,
 `apt-daily.timer` and `apt-daily-upgrade.timer` (plus `zramswap.service` on
