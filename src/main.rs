@@ -57,7 +57,12 @@ fn run_app<D: Display>(display: &mut D, command: Command) -> Result<(), AppError
         Command::Greeter => {
             let config: apps::greeter::GreeterConfig = load_config(Command::Greeter.name())?;
             let (sender, receiver) = std::sync::mpsc::sync_channel(20);
-            let _watchdog = apps::greeter::spawn_watchdog(sender, &config.watched_ips)?;
+            let watched_ips = config
+                .watched_ips
+                .iter()
+                .map(|watched| watched.ip)
+                .collect::<Vec<_>>();
+            let _watchdog = apps::greeter::spawn_watchdog(sender, &watched_ips)?;
             apps::greeter::run(display, &config, &receiver)
         }
         Command::Countdown => {
