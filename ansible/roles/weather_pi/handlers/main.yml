@@ -3,7 +3,6 @@
   ansible.builtin.systemd:
     name: weather-pi.service
     state: restarted
-    daemon_reload: true
 
 - name: Reboot to apply boot configuration
   ansible.builtin.reboot:

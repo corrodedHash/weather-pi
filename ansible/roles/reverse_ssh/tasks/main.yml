@@ -95,6 +95,7 @@
     owner: root
     group: root
     mode: "0644"
+  register: reverse_ssh_unit
   notify: Restart reverse-ssh
 
 - name: Enable and start reverse-ssh
@@ -102,4 +103,4 @@
     name: "{{ reverse_ssh_service_name }}.service"
     enabled: true
     state: started
-    daemon_reload: true
+    daemon_reload: "{{ reverse_ssh_unit.changed }}"
