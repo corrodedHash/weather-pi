@@ -27,5 +27,11 @@ fi
 [[ -f "$inventory" ]] ||
     die "missing inventory '$inventory'; copy ansible/inventory.example.yml to ansible/inventory.yml and fill in the host, reverse-ssh and host-key values"
 
+# ansible-core 2.22 imports cryptography's deprecated DSA classes at startup,
+# printing a harmless CryptographyDeprecationWarning on every run. Ignore only
+# that warning until an ansible-core release with the upstream fix is available
+# (https://github.com/ansible/ansible/issues/88014).
+export PYTHONWARNINGS="${PYTHONWARNINGS:+$PYTHONWARNINGS,}ignore:DSA is deprecated:UserWarning"
+
 cd "$ansible_dir"
 exec ansible-playbook -i "$inventory" playbooks/weather-pi.yml "$@"
