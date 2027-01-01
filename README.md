@@ -65,12 +65,6 @@ cp ansible/inventory.example.yml ansible/inventory.yml
 - `reverse_ssh_host_key`: the VPS SSH host public key, pinned in
   `/etc/reverse-ssh/known_hosts`
 
-Install the Ansible collection dependencies once:
-
-```sh
-ansible-galaxy collection install -r ansible/requirements.yml
-```
-
 Build the binary and run the playbook:
 
 ```sh
@@ -78,7 +72,8 @@ mise run build:armv6
 mise run deploy
 ```
 
-`mise run deploy` runs `scripts/deploy.sh`, which invokes
+`mise run deploy` runs `scripts/deploy.sh`, which installs the pinned
+collections from `ansible/requirements.yml` and then invokes
 `ansible-playbook ansible/playbooks/weather-pi.yml`. The playbook enables
 `ansible.posix.profile_tasks`, so each deploy prints per-task timings and a
 sorted `TASKS RECAP`. It installs and configures:
