@@ -42,7 +42,7 @@ class CommandAllowlistRule(AnsibleLintRule):
         ),
         (
             "playbooks/weather-pi.yml",
-            "Ensure Python 3 is available for Ansible modules",
+            "Require Python 3 on the target",
             "raw",
         ),
     }

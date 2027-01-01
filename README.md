@@ -20,9 +20,9 @@ WiFi/Bluetooth; the Elpida `B4432BBPA-1D-F` RAM is stacked on the BCM2835 SoC).
   simulator. Tests and the default build do not need SDL2.
 - Podman for `mise run build:armv6` when building the armhf binary (the task
   selects Podman even if Docker is also installed).
-- A Raspberry Pi Zero W running Raspberry Pi OS (32-bit) with WiFi and SSH
-  already configured, for example through Raspberry Pi Imager's OS
-  customisation.
+- A Raspberry Pi Zero W running Raspberry Pi OS (32-bit) with WiFi, SSH and
+  Python 3 already configured, for example through Raspberry Pi Imager's OS
+  customisation plus the one-time Python install below.
 - A VPS with the reverse SSH forwarding account and sshd configuration already
   set up outside this repository.
 
@@ -70,6 +70,14 @@ cp ansible/inventory.example.yml ansible/inventory.yml
   on the Pi
 - `reverse_ssh_host_key`: the VPS SSH host public key, pinned in
   `/etc/reverse-ssh/known_hosts`
+
+On a fresh image, install Python 3 on the Pi once; Ansible modules need it.
+The playbook does not install it automatically and fails with this instruction
+if it is missing:
+
+```sh
+ssh weather-pi 'sudo apt-get update && sudo apt-get install -y python3'
+```
 
 Build the binary and run the playbook:
 
