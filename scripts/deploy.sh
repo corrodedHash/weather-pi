@@ -14,6 +14,25 @@ die() {
 command -v ansible-playbook >/dev/null 2>&1 ||
     die "ansible-playbook is not installed; run 'mise install' first"
 
+ansible_playbook="$(command -v ansible-playbook)"
+if [[ "$(basename "$(readlink -f "$ansible_playbook")")" == "mise" ]] &&
+    command -v mise >/dev/null 2>&1; then
+    ansible_playbook="$(cd "$repo_root" && mise which ansible-playbook 2>/dev/null)" ||
+        die "could not resolve ansible-playbook through mise"
+fi
+ansible_playbook_path="$(readlink -f "$ansible_playbook" 2>/dev/null)" ||
+    die "could not resolve the ansible-playbook path"
+ansible_python="$(dirname "$ansible_playbook_path")/python"
+[[ -x "$ansible_python" ]] ||
+    die "could not find the Ansible Python interpreter at '$ansible_python'"
+
+mitogen_strategy_plugins="$("$ansible_python" -c \
+    'import pathlib, ansible_mitogen; print(pathlib.Path(ansible_mitogen.__file__).parent / "plugins" / "strategy")' 2>/dev/null)" ||
+    die "mitogen is not installed for Ansible; run 'mise install -f pipx:ansible-core'"
+
+export ANSIBLE_STRATEGY=mitogen_linear
+export ANSIBLE_STRATEGY_PLUGINS="${mitogen_strategy_plugins}${ANSIBLE_STRATEGY_PLUGINS:+:$ANSIBLE_STRATEGY_PLUGINS}"
+
 if [[ -n "${WEATHER_PI_INVENTORY:-}" ]]; then
     if [[ "$WEATHER_PI_INVENTORY" = /* ]]; then
         inventory="$WEATHER_PI_INVENTORY"
