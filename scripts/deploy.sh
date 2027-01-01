@@ -27,5 +27,7 @@ fi
 [[ -f "$inventory" ]] ||
     die "missing inventory '$inventory'; copy ansible/inventory.example.yml to ansible/inventory.yml and fill in the host, reverse-ssh and host-key values"
 
+ansible-galaxy collection install -r "$ansible_dir/requirements.yml"
+
 cd "$ansible_dir"
 exec ansible-playbook -i "$inventory" playbooks/weather-pi.yml "$@"

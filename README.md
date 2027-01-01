@@ -72,8 +72,11 @@ mise run build:armv6
 mise run deploy
 ```
 
-`mise run deploy` runs `scripts/deploy.sh`, which invokes
-`ansible-playbook ansible/playbooks/weather-pi.yml`. It installs and configures:
+`mise run deploy` runs `scripts/deploy.sh`, which installs the pinned
+collections from `ansible/requirements.yml` and then invokes
+`ansible-playbook ansible/playbooks/weather-pi.yml`. The playbook enables
+`ansible.posix.profile_tasks`, so each deploy prints per-task timings and a
+sorted `TASKS RECAP`. It installs and configures:
 
 - `/usr/bin/weather-pi`
 - `/etc/weather-pi/greeter.toml` and `/etc/weather-pi/countdown.toml`
