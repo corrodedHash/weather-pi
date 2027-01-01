@@ -3,8 +3,9 @@
 # mise all honour. Only auxiliary tools are declared here.
 "aqua:cross-rs/cross" = "0.2.5"
 # pipx is declared here so the Ansible CLI is available to `mise run deploy`.
+# Mitogen is installed into the same environment and loaded by scripts/deploy.sh.
 "aqua:pypa/pipx" = "1.22.0"
-"pipx:ansible-core" = "2.22.1"
+"pipx:ansible-core" = { version = "2.22.1", uvx = false, pipx_args = "--preinstall mitogen==0.3.55" }
 
 [tasks.check]
 description = "Format, lint and test the application"
