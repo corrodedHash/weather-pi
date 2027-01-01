@@ -12,7 +12,7 @@ use embedded_graphics::{
     draw_target::DrawTarget,
     image::Image,
     pixelcolor::BinaryColor,
-    prelude::{Drawable, Point},
+    prelude::{Dimensions, Drawable, Point},
 };
 
 use crate::{
@@ -49,7 +49,7 @@ impl GreeterConfig {
     pub fn simulator_default() -> Self {
         Self {
             watched_ips: vec![Ipv4Addr::new(192, 168, 178, 29)],
-            heart_bmp_path: "./assets/heart_full.bmp".to_owned(),
+            heart_bmp_path: "./assets/heart.bmp".to_owned(),
             steps: 10,
         }
     }
@@ -298,6 +298,16 @@ pub fn render_greeting<D: DrawTarget<Color = BinaryColor, Error = Infallible>>(
     Ok(())
 }
 
+/// Position that centers `bitmap` inside `target`.
+fn centered_position<D: DrawTarget>(target: &D, bitmap: &tinybmp::Bmp<'_, BinaryColor>) -> Point {
+    let target_center = target.bounding_box().center();
+    let bitmap_center = bitmap.bounding_box().center();
+    Point::new(
+        target_center.x - bitmap_center.x,
+        target_center.y - bitmap_center.y,
+    )
+}
+
 /// Draws one debounced reveal step of the heart bitmap.
 pub fn render_reveal_step<D: DrawTarget<Color = BinaryColor, Error = Infallible>>(
     target: &mut D,
@@ -305,7 +315,8 @@ pub fn render_reveal_step<D: DrawTarget<Color = BinaryColor, Error = Infallible>
     seed: u64,
     threshold: u64,
 ) -> Result<(), AppError> {
-    let image = Image::new(bitmap, Point::zero());
+    let position = centered_position(target, bitmap);
+    let image = Image::new(bitmap, position);
     let mut alpha = make_alpha_display(target, BinaryColor::Off);
     let mut hashed = make_hash_display(&mut alpha, seed, threshold);
     image.draw(&mut hashed)?;
@@ -317,7 +328,8 @@ pub fn render_full_heart<D: DrawTarget<Color = BinaryColor, Error = Infallible>>
     target: &mut D,
     bitmap: &tinybmp::Bmp<'_, BinaryColor>,
 ) -> Result<(), AppError> {
-    let image = Image::new(bitmap, Point::zero());
+    let position = centered_position(target, bitmap);
+    let image = Image::new(bitmap, position);
     let mut alpha = make_alpha_display(target, BinaryColor::Off);
     image.draw(&mut alpha)?;
     Ok(())
@@ -430,6 +442,10 @@ mod tests {
         tinybmp::Bmp::from_slice(include_bytes!("../../assets/heart_full.bmp")).unwrap()
     }
 
+    fn cropped_heart_bitmap() -> tinybmp::Bmp<'static, embedded_graphics::pixelcolor::BinaryColor> {
+        tinybmp::Bmp::from_slice(include_bytes!("../../assets/heart.bmp")).unwrap()
+    }
+
     #[test]
     fn sample_config_parses() {
         let config = config::Config::builder()
@@ -506,6 +522,28 @@ mod tests {
         let mut display = MockDisplay::new(250, 122);
         render_greeting(&mut display).unwrap();
         assert!(display.lit_pixels() > 0);
+    }
+
+    #[test]
+    fn centers_cropped_heart_bitmap_like_full_width_asset() {
+        let cropped = cropped_heart_bitmap();
+        let full = test_bitmap();
+        let mut cropped_display = MockDisplay::new(250, 122);
+        render_full_heart(&mut cropped_display, &cropped).unwrap();
+        let mut full_display = MockDisplay::new(250, 122);
+        render_full_heart(&mut full_display, &full).unwrap();
+
+        let offset_x = (250 - 135) / 2;
+        for y in 0..122 {
+            for x in 0..135 {
+                assert_eq!(
+                    cropped_display.pixel(offset_x + x, y),
+                    full_display.pixel(offset_x + x, y),
+                    "pixel ({}, {y})",
+                    offset_x + x
+                );
+            }
+        }
     }
 
     #[test]
