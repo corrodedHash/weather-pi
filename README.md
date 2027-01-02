@@ -58,16 +58,10 @@ mise run deploy:pyinfra     # trial the same app deploy with pyinfra
 
 ## Provisioning the Pi
 
-Copy the example inventory and fill in the device and reverse SSH settings:
+The Pi's inventory is committed in `ansible/inventory.yml`. It sets:
 
-```sh
-cp ansible/inventory.example.yml ansible/inventory.yml
-```
-
-`ansible/inventory.yml` is gitignored. Set:
-
-- `ansible_host` and `ansible_user`: the SSH destination for the Pi (LAN/mDNS
-  name, IP address or `~/.ssh/config` alias)
+- `ansible_host` (and optionally `ansible_user`): the SSH destination for the
+  Pi (LAN/mDNS name, IP address or `~/.ssh/config` alias)
 - `reverse_ssh_host`, `reverse_ssh_port` and `reverse_ssh_user`: the VPS and
   forwarding account
 - `reverse_ssh_remote_port`: the loopback port on the VPS forwarded to port 22
