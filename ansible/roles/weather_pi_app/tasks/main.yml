@@ -1,0 +1,66 @@
+---
+- name: Check for the built weather-pi binary
+  ansible.builtin.stat:
+    path: "{{ weather_pi_binary }}"
+  delegate_to: localhost
+  become: false
+  register: weather_pi_binary_stat
+  run_once: true
+
+- name: Require the built weather-pi binary
+  ansible.builtin.assert:
+    that:
+      - weather_pi_binary_stat.stat.exists
+      - weather_pi_binary_stat.stat.executable
+    fail_msg: "Missing {{ weather_pi_binary }}; run 'mise run build:armv6' first"
+  run_once: true
+
+- name: Install weather-pi binary
+  ansible.builtin.copy:
+    src: "{{ weather_pi_binary }}"
+    dest: /usr/bin/weather-pi
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Restart weather-pi
+
+- name: Install weather-pi configuration
+  ansible.builtin.copy:
+    src: "{{ weather_pi_repo_root }}/assets/{{ item }}"
+    dest: "/etc/weather-pi/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - greeter.toml
+    - countdown.toml
+  notify: Restart weather-pi
+
+- name: Install weather-pi BMP assets
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/usr/share/weather-pi/{{ item | basename }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ query('ansible.builtin.fileglob', weather_pi_repo_root ~ '/assets/*.bmp') }}"
+  loop_control:
+    label: "{{ item | basename }}"
+  notify: Restart weather-pi
+
+- name: Install weather-pi systemd unit
+  ansible.builtin.copy:
+    src: "{{ weather_pi_repo_root }}/assets/weather-pi.service"
+    dest: /etc/systemd/system/weather-pi.service
+    owner: root
+    group: root
+    mode: "0644"
+  register: weather_pi_unit
+  notify: Restart weather-pi
+
+- name: Enable and start weather-pi.service
+  ansible.builtin.systemd:
+    name: weather-pi.service
+    enabled: true
+    state: started
+    daemon_reload: "{{ weather_pi_unit.changed }}"

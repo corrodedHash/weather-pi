@@ -1,0 +1,5 @@
+---
+- name: Restart weather-pi
+  ansible.builtin.systemd:
+    name: weather-pi.service
+    state: restarted

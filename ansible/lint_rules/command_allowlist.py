@@ -41,7 +41,7 @@ class CommandAllowlistRule(AnsibleLintRule):
             "command",
         ),
         (
-            "playbooks/weather-pi.yml",
+            "playbooks/tasks/require-python.yml",
             "Require Python 3 on the target",
             "raw",
         ),

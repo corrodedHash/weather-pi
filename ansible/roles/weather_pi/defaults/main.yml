@@ -1,6 +1,4 @@
 ---
-weather_pi_repo_root: "{{ playbook_dir | dirname | dirname }}"
-weather_pi_binary: "{{ weather_pi_repo_root }}/target/arm-unknown-linux-gnueabihf/release/weather-pi"
 weather_pi_service_user: weather-pi
 weather_pi_service_group: weather-pi
 weather_pi_hardware_groups:
