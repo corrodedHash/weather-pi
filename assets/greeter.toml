@@ -1,4 +1,4 @@
-steps = 100
+steps = 12
 heart_bmp_path = "/usr/share/weather-pi/heart_full.bmp"
 
 [[watched_ips]]

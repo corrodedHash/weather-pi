@@ -61,8 +61,8 @@ feature.
   `src/display/test_support.rs` is the in-memory `MockDisplay` for tests
   (`cfg(test)`).
 - `src/clock.rs` — `Clock` trait (`now`, `sleep`) and `SystemClock`.
-- `src/effects/` — reusable `DrawTarget` adapters (alpha/filter/color-map/hash/
-  flip) and `NoopDisplay` for the simulator.
+- `src/effects/` — reusable `DrawTarget` adapters (alpha/filter/color-map/
+  radial/flip) and `NoopDisplay` for the simulator.
 - `src/config.rs` — Pi-only config loading (not compiled into the simulator
   build): loads `<name>.toml` from `/etc/weather-pi`, falling back to the
   deprecated `/etc/skyscreen` with a warning. App name = config file stem.

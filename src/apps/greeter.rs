@@ -3,7 +3,7 @@ use std::{
     io,
     net::Ipv4Addr,
     process::{Child, Command, Stdio},
-    sync::mpsc::{Receiver, RecvTimeoutError, SyncSender},
+    sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TryRecvError},
     thread::{self, JoinHandle},
     time::Duration,
 };
@@ -18,7 +18,7 @@ use embedded_graphics::{
 use crate::{
     apps::{AppConfig, AppError},
     display::{Display, RefreshMode},
-    effects::{alpha_display::make_alpha_display, hash_display::make_hash_display},
+    effects::{alpha_display::make_alpha_display, radial_display::make_radial_display},
 };
 
 /// Number of consecutive differing ping results required before a state change
@@ -63,7 +63,7 @@ impl GreeterConfig {
                 name: "Simulator".to_owned(),
             }],
             heart_bmp_path: "./assets/heart_full.bmp".to_owned(),
-            steps: 10,
+            steps: 12,
         }
     }
 }
@@ -328,18 +328,31 @@ fn centered_position<D: DrawTarget>(target: &D, bitmap: &tinybmp::Bmp<'_, Binary
     )
 }
 
-/// Draws one debounced reveal step of the heart bitmap.
+/// Draws one reveal step of the heart bitmap, expanding outwards from its center.
 pub fn render_reveal_step<D: DrawTarget<Color = BinaryColor, Error = Infallible>>(
     target: &mut D,
     bitmap: &tinybmp::Bmp<'_, BinaryColor>,
-    seed: u64,
-    threshold: u64,
+    step: u64,
+    steps: u64,
 ) -> Result<(), AppError> {
+    if step >= steps {
+        return render_full_heart(target, bitmap);
+    }
+
+    let center = target.bounding_box().center();
+    let bitmap_size = bitmap.bounding_box().size;
+    let width = u64::from(bitmap_size.width);
+    let height = u64::from(bitmap_size.height);
+    let max_distance_squared = (width * width + height * height) / 4;
+    let numerator = u128::from(max_distance_squared) * u128::from(step);
+    let denominator = u128::from(steps.max(1));
+    let radius_squared = u64::try_from(numerator / denominator).unwrap_or(max_distance_squared);
+
     let position = centered_position(target, bitmap);
     let image = Image::new(bitmap, position);
     let mut alpha = make_alpha_display(target, BinaryColor::Off);
-    let mut hashed = make_hash_display(&mut alpha, seed, threshold);
-    image.draw(&mut hashed)?;
+    let mut radial = make_radial_display(&mut alpha, center, radius_squared);
+    image.draw(&mut radial)?;
     Ok(())
 }
 
@@ -371,39 +384,56 @@ fn greeting(config: &GreeterConfig, connected_ips: &[Ipv4Addr]) -> Option<String
         .map(|watched| format!("Hallo\n{}!", watched.name))
 }
 
-fn render_state<D: Display>(
+/// Outcome of rendering the current greeter state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RenderOutcome {
+    /// The full greeting and reveal animation were drawn.
+    Finished,
+    /// A network event arrived and interrupted rendering before it finished.
+    Interrupted(NetworkEvent),
+}
+
+fn render_state<D: Display, F>(
     display: &mut D,
     state: &GreeterState,
     config: &GreeterConfig,
     bitmap: &tinybmp::Bmp<'_, BinaryColor>,
-    seed: u64,
-) -> Result<(), AppError> {
+    mut poll_event: F,
+) -> Result<RenderOutcome, AppError>
+where
+    F: FnMut() -> Result<Option<NetworkEvent>, AppError>,
+{
+    if let Some(event) = poll_event()? {
+        return Ok(RenderOutcome::Interrupted(event));
+    }
+
     let Some(greeting) = greeting(config, state.connected_ips()) else {
         clear_frame(display)?;
-        return Ok(());
+        return Ok(RenderOutcome::Finished);
     };
 
-    clear_frame(display)?;
+    display.set_refresh(RefreshMode::Full);
     {
         let mut target = display.target();
         render_greeting(&mut target, &greeting)?;
     }
     display.present();
+    if let Some(event) = poll_event()? {
+        return Ok(RenderOutcome::Interrupted(event));
+    }
 
     display.set_refresh(RefreshMode::Quick);
     for step in 1..=config.steps {
         {
             let mut target = display.target();
-            render_reveal_step(&mut target, bitmap, seed, (u64::MAX / config.steps) * step)?;
+            render_reveal_step(&mut target, bitmap, step, config.steps)?;
         }
         display.present();
+        if let Some(event) = poll_event()? {
+            return Ok(RenderOutcome::Interrupted(event));
+        }
     }
-    {
-        let mut target = display.target();
-        render_full_heart(&mut target, bitmap)?;
-    }
-    display.present();
-    Ok(())
+    Ok(RenderOutcome::Finished)
 }
 
 /// Runs the greeter forever, consuming network events from `events`.
@@ -421,29 +451,57 @@ pub fn run<D: Display>(
             format!("invalid bitmap: {error:?}"),
         )
     })?;
-    let seed = rand::random::<u64>();
 
     clear_frame(display)?;
     let mut state = GreeterState::default();
+    let mut needs_render = false;
+    let mut pending_event = None;
     loop {
-        let first = events.recv()?;
-        let mut changes_made = apply_event(&mut state, first);
+        let mut changes_made = false;
+        let interrupted = pending_event.is_some();
+        if let Some(event) = pending_event.take() {
+            changes_made |= apply_event(&mut state, event);
+        } else {
+            let first = events.recv()?;
+            changes_made |= apply_event(&mut state, first);
+        }
 
-        // Siphon out simultaneous network events.
-        loop {
-            match events.recv_timeout(EVENT_BATCH_TIMEOUT) {
-                Ok(event) => changes_made |= apply_event(&mut state, event),
-                Err(RecvTimeoutError::Timeout) => break,
-                Err(RecvTimeoutError::Disconnected) => {
-                    return Err("network event channel closed".into());
+        if interrupted {
+            while let Ok(event) = events.try_recv() {
+                changes_made |= apply_event(&mut state, event);
+            }
+        } else {
+            // Siphon out simultaneous network events.
+            loop {
+                match events.recv_timeout(EVENT_BATCH_TIMEOUT) {
+                    Ok(event) => changes_made |= apply_event(&mut state, event),
+                    Err(RecvTimeoutError::Timeout) => break,
+                    Err(RecvTimeoutError::Disconnected) => {
+                        return Err("network event channel closed".into());
+                    }
                 }
             }
         }
-        if !changes_made {
+
+        if changes_made {
+            needs_render = true;
+        }
+        if !needs_render {
             continue;
         }
+        needs_render = false;
 
-        render_state(display, &state, config, &bitmap, seed)?;
+        let outcome = render_state(display, &state, config, &bitmap, || {
+            match events.try_recv() {
+                Ok(event) => Ok(Some(event)),
+                Err(TryRecvError::Empty) => Ok(None),
+                Err(TryRecvError::Disconnected) => Err("network event channel closed".into()),
+            }
+        })?;
+        if let RenderOutcome::Interrupted(event) = outcome {
+            pending_event = Some(event);
+            needs_render = true;
+        }
     }
 }
 
@@ -466,8 +524,8 @@ name = "Kim"
 
     use super::{
         DEBOUNCE_THRESHOLD, GreeterConfig, GreeterState, NetworkEvent, NetworkEventType,
-        PingDebouncer, WatchedIp, greeting, render_full_heart, render_greeting, render_reveal_step,
-        render_state, spawn_watchdog,
+        PingDebouncer, RenderOutcome, WatchedIp, greeting, render_full_heart, render_greeting,
+        render_reveal_step, render_state, spawn_watchdog,
     };
     use crate::{
         apps::AppConfig,
@@ -658,12 +716,15 @@ name = "Kim"
         let bitmap = test_bitmap();
 
         let mut partial = MockDisplay::new(250, 122);
-        render_reveal_step(&mut partial, &bitmap, 7, u64::MAX / 4).unwrap();
+        render_reveal_step(&mut partial, &bitmap, 1, 2).unwrap();
+        let mut last = MockDisplay::new(250, 122);
+        render_reveal_step(&mut last, &bitmap, 2, 2).unwrap();
         let mut full = MockDisplay::new(250, 122);
         render_full_heart(&mut full, &bitmap).unwrap();
 
         assert!(partial.lit_pixels() > 0);
-        assert!(partial.lit_pixels() <= full.lit_pixels());
+        assert!(partial.lit_pixels() < last.lit_pixels());
+        assert_eq!(last.lit_pixels(), full.lit_pixels());
     }
 
     #[test]
@@ -722,7 +783,7 @@ name = "Kim"
             &GreeterState::default(),
             &sample_config(),
             &bitmap,
-            7,
+            || Ok(None),
         )
         .unwrap();
         assert_eq!(display.presents(), 1);
@@ -739,10 +800,36 @@ name = "Kim"
         }));
         let mut display = MockDisplay::new(250, 122);
         let bitmap = test_bitmap();
-        render_state(&mut display, &state, &sample_config(), &bitmap, 7).unwrap();
-        assert_eq!(display.presents(), 5);
+        let outcome =
+            render_state(&mut display, &state, &sample_config(), &bitmap, || Ok(None)).unwrap();
+        assert_eq!(outcome, RenderOutcome::Finished);
+        assert_eq!(display.presents(), 3);
         assert_eq!(display.refresh(), RefreshMode::Quick);
         assert!(display.lit_pixels() > 0);
+    }
+
+    #[test]
+    fn render_state_interrupts_animation_on_network_event() {
+        let mut state = GreeterState::default();
+        assert!(state.handle_event(NetworkEvent {
+            ip: ip(21),
+            ev: NetworkEventType::Connected,
+        }));
+        let mut display = MockDisplay::new(250, 122);
+        let bitmap = test_bitmap();
+        let left = NetworkEvent {
+            ip: ip(21),
+            ev: NetworkEventType::Left,
+        };
+        let mut polls = 0;
+        let outcome = render_state(&mut display, &state, &sample_config(), &bitmap, || {
+            polls += 1;
+            if polls == 3 { Ok(Some(left)) } else { Ok(None) }
+        })
+        .unwrap();
+
+        assert_eq!(outcome, RenderOutcome::Interrupted(left));
+        assert_eq!(display.presents(), 2);
     }
 
     #[test]
@@ -756,7 +843,7 @@ name = "Kim"
         }
         let mut display = MockDisplay::new(250, 122);
         let bitmap = test_bitmap();
-        render_state(&mut display, &state, &sample_config(), &bitmap, 7).unwrap();
+        render_state(&mut display, &state, &sample_config(), &bitmap, || Ok(None)).unwrap();
         assert_eq!(display.presents(), 1);
         assert_eq!(display.lit_pixels(), 0);
     }
