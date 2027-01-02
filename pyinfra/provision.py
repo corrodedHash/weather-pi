@@ -313,8 +313,9 @@ def provision_reverse_ssh() -> None:
 
 
 def provision_weather_pi() -> None:
-    service_user = str(_setting("weather_pi_service_user", "weather-pi"))
-    service_group = str(_setting("weather_pi_service_group", "weather-pi"))
+    # Keep the service account distinct from the Imager login user (weather-pi).
+    service_user = str(_setting("weather_pi_service_user", "weather-pi-svc"))
+    service_group = str(_setting("weather_pi_service_group", "weather-pi-svc"))
     hardware_groups = _setting("weather_pi_hardware_groups", ["spi", "gpio"])
     boot_config_paths = _setting(
         "weather_pi_boot_config_paths", ["/boot/firmware/config.txt", "/boot/config.txt"]

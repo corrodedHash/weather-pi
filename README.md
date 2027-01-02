@@ -82,7 +82,9 @@ mise run provision -- --dry --diff
 
 Provisioning is the rare system-setup path. It installs and configures:
 
-- the `weather-pi` service user and group, hardware groups and directories
+- the `weather-pi-svc` system service user and group, added only to the
+  available hardware groups (`spi`, `gpio`), plus the service directories; the
+  Imager login user `weather-pi` is left untouched
 - `iputils-ping` for the greeter watchdog and the SPI overlay enabled via
   `dtparam=spi=on` in `/boot/firmware/config.txt` (or `/boot/config.txt`);
   provisioning reboots once when the boot configuration changes
