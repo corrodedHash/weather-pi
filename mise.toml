@@ -14,15 +14,21 @@ PYTHONWARNINGS = "ignore:DSA is deprecated:UserWarning"
 "aqua:astral-sh/uv" = "0.14.0"
 "pypi:ansible-core" = { version = "2.22.1", with = "mitogen==0.3.55" }
 "pipx:ansible-lint" = "26.11.1"
+# Optional pyinfra deploy trial; shares the existing Ansible inventory.
+"pypi:pyinfra" = { version = "3.12.0", with = "pyyaml==6.0.5" }
 
 [tasks.check]
 description = "Format, lint and test the application"
-run = "cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo clippy --all-targets --all-features -- -D warnings && cargo test --all-targets && mise run lint:ansible"
+run = "cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo clippy --all-targets --all-features -- -D warnings && cargo test --all-targets && mise run lint:ansible && mise run lint:pyinfra"
 
 [tasks."lint:ansible"]
 description = "Lint Ansible playbooks and enforce the command/raw allowlist"
 dir = "ansible"
 run = "ansible-lint playbooks/provision.yml playbooks/deploy.yml"
+
+[tasks."lint:pyinfra"]
+description = "Syntax-check the pyinfra deploy scripts"
+run = "python3 -m py_compile pyinfra/inventory.py pyinfra/provision.py pyinfra/deploy.py"
 
 [tasks."build:armv6"]
 description = "Build the release binary for armv6/armv7 (Raspberry Pi Zero W, armhf)"
@@ -36,6 +42,14 @@ run = "bash scripts/ansible.sh provision"
 [tasks.deploy]
 description = "Deploy the weather-pi application over SSH with Ansible"
 run = "bash scripts/ansible.sh deploy"
+
+[tasks."provision:pyinfra"]
+description = "Provision weather-pi over SSH with pyinfra (trial; reuses the Ansible inventory)"
+run = "bash scripts/pyinfra.sh provision"
+
+[tasks."deploy:pyinfra"]
+description = "Deploy the weather-pi application over SSH with pyinfra (trial; reuses the Ansible inventory)"
+run = "bash scripts/pyinfra.sh deploy"
 
 [tasks.sim]
 description = "Run the application in the desktop simulator"

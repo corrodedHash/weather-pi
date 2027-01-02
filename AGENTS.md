@@ -15,15 +15,19 @@ The Raspberry Pi build uses the real EPD backend on `target_arch = "arm"`.
 ## Commands and toolchain
 
 - `mise run check` — `cargo fmt --check`, clippy with and without
-  `--all-features` (both `-D warnings`), `cargo test --all-targets`, and
-  `mise run lint:ansible`.
+  `--all-features` (both `-D warnings`), `cargo test --all-targets`,
+  `mise run lint:ansible`, and `mise run lint:pyinfra`.
 - `mise run lint:ansible` — run `ansible-lint` in the `ansible/` directory,
   including the `command-allowlist` rule for `command`/`shell`/`raw` usage.
+- `mise run lint:pyinfra` — syntax-check the Python scripts under `pyinfra/`.
 - `mise run sim` — run the greeter in the desktop simulator (`--features
   simulator`).
 - `mise run build:armv6` — cross-build the release binary for the Pi
   (`arm-unknown-linux-gnueabihf`). `./build.sh` wraps this.
 - `mise run deploy` — provision the Pi with Ansible.
+- `mise run provision:pyinfra` / `mise run deploy:pyinfra` — trial the same
+  provisioning and app deploy via `pyinfra/`, reusing the Ansible inventory.
+  The Ansible tasks remain the primary deployment path.
 
 The compiler is pinned in `rust-toolchain.toml`. Updating the pinned date is a
 deliberate commit and must be validated with `mise run check`.
@@ -65,6 +69,11 @@ feature.
 - `assets/` — `greeter.toml`, `countdown.toml`, BMPs, systemd unit. Ansible
   installs configs to `/etc/weather-pi/`, assets to `/usr/share/weather-pi/`,
   and the binary to `/usr/bin/weather-pi`.
+- `pyinfra/` — trial equivalent of the Ansible provisioning and app deploy.
+  `inventory.py` reuses `ansible/inventory.yml`; `provision.py` mirrors the
+  provisioning roles, `deploy.py` mirrors `weather_pi_app`, and `templates/`
+  intentionally matches the Ansible output and managed markers so a trial run
+  on an Ansible-provisioned Pi is close to a no-op.
 
 ## Rules for changes
 
@@ -95,8 +104,8 @@ feature.
 3. Add a match arm in `main.rs::run_app`, loading `<name>.toml` via
    `config::load_into`, and wire dependencies.
 4. Add `simulator_default()` so desktop development works without `/etc`.
-5. If it needs config/assets, add `assets/<name>.toml` (and deploy it in the
-   Ansible role) and keep `README.md` in sync.
+5. If it needs config/assets, add `assets/<name>.toml`, deploy it in both the
+   Ansible role and `pyinfra/deploy.py`, and keep `README.md` in sync.
 6. Add unit tests for config, state transitions, formatting, and rendering.
    Prefer testing behavior over implementation details.
 
@@ -126,8 +135,11 @@ finishing.
   inside rendering helpers. The canonical config directory is
   `/etc/weather-pi`; keep legacy `/etc/skyscreen` fallback behavior unless a
   deprecation release removes it.
-- Keep `assets/*.toml`, the Ansible role, and `README.md` consistent when
-  adding config keys, binaries, or assets.
+- Keep `assets/*.toml`, the Ansible role, `pyinfra/deploy.py`, and `README.md`
+  consistent when adding config keys, binaries, or assets.
+- Keep `pyinfra/templates/` in sync with the Ansible templates and generated
+  file comments/markers; a pyinfra provisioning trial should not churn files
+  that Ansible already manages.
 - Ansible tasks must use builtins instead of `command`, `shell` and `raw`.
   `mise run lint:ansible` rejects unapproved uses; add a reviewed exception to
   `ansible/lint_rules/command_allowlist.py` only when no builtin exists. Use
