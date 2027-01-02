@@ -18,7 +18,6 @@ embedded-graphics = "0.8.2"
 embedded-hal = "1.0.0"
 epd-waveshare = "0.6.0"
 jiff = "1.1.1"
-rand = "0.10.5"
 rppal = { version = "0.22.1", features = ["hal"] }
 serde = "1.0.230"
 serde_derive = "1.0.230"
