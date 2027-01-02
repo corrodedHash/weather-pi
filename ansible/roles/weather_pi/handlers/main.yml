@@ -1,9 +1,4 @@
 ---
-- name: Restart weather-pi
-  ansible.builtin.systemd:
-    name: weather-pi.service
-    state: restarted
-
 - name: Reboot to apply boot configuration
   ansible.builtin.reboot:
     msg: Rebooting to apply weather-pi boot configuration

@@ -1,0 +1,23 @@
+---
+- name: Provision weather-pi
+  hosts: weather_pi
+  become: true
+  gather_facts: false
+
+  pre_tasks:
+    - name: Require Python 3 on the target
+      ansible.builtin.import_tasks: tasks/require-python.yml
+
+  roles:
+    - role: unattended_upgrades
+      tags:
+        - unattended_upgrades
+    - role: sd_preservation
+      tags:
+        - sd_preservation
+    - role: reverse_ssh
+      tags:
+        - reverse_ssh
+    - role: weather_pi
+      tags:
+        - weather_pi

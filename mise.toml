@@ -22,16 +22,20 @@ run = "cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo c
 [tasks."lint:ansible"]
 description = "Lint Ansible playbooks and enforce the command/raw allowlist"
 dir = "ansible"
-run = "ansible-lint playbooks/weather-pi.yml"
+run = "ansible-lint playbooks/provision.yml playbooks/deploy.yml"
 
 [tasks."build:armv6"]
 description = "Build the release binary for armv6/armv7 (Raspberry Pi Zero W, armhf)"
 env = { CROSS_CONTAINER_ENGINE = "podman" }
 run = "cross build --target arm-unknown-linux-gnueabihf --release"
 
+[tasks.provision]
+description = "Provision weather-pi over SSH with Ansible (system, reverse SSH, unattended upgrades)"
+run = "bash scripts/ansible.sh provision"
+
 [tasks.deploy]
-description = "Provision weather-pi over SSH with Ansible (app, reverse SSH, unattended upgrades)"
-run = "bash scripts/deploy.sh"
+description = "Deploy the weather-pi application over SSH with Ansible"
+run = "bash scripts/ansible.sh deploy"
 
 [tasks.sim]
 description = "Run the application in the desktop simulator"

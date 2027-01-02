@@ -1,15 +1,25 @@
 #!/usr/bin/env bash
-# Provision the weather-pi over SSH with Ansible: the application, reverse SSH
-# service and unattended-upgrades.
+# Run a weather-pi Ansible playbook over SSH with Mitogen and the pinned
+# collections. Usage: scripts/ansible.sh <provision|deploy> [ansible-playbook args...]
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ansible_dir="$repo_root/ansible"
 
 die() {
-    echo "deploy.sh: $*" >&2
+    echo "ansible.sh: $*" >&2
     exit 1
 }
+
+playbook_name="${1:-}"
+if [[ -z "$playbook_name" ]]; then
+    die "usage: $0 <provision|deploy> [ansible-playbook args...]"
+fi
+shift
+
+playbook="$ansible_dir/playbooks/$playbook_name.yml"
+[[ -f "$playbook" ]] ||
+    die "missing playbook '$playbook'"
 
 command -v ansible-playbook >/dev/null 2>&1 ||
     die "ansible-playbook is not installed; run 'mise install' first"
@@ -49,4 +59,4 @@ fi
 ansible-galaxy collection install -r "$ansible_dir/requirements.yml"
 
 cd "$ansible_dir"
-exec ansible-playbook -i "$inventory" playbooks/weather-pi.yml "$@"
+exec ansible-playbook -i "$inventory" "playbooks/$playbook_name.yml" "$@"

@@ -47,7 +47,8 @@ mise run check        # cargo fmt/clippy/tests and Ansible lint
 mise run lint:ansible # ansible-lint plus the command/raw allowlist
 mise run sim          # run the greeter on the desktop simulator
 mise run build:armv6  # release binary for armv6/armv7 (Pi Zero W, armhf)
-mise run deploy       # provision the Pi over SSH with Ansible
+mise run provision    # provision system setup on the Pi over SSH with Ansible
+mise run deploy       # deploy the application to the Pi over SSH with Ansible
 ```
 
 `./build.sh` remains as a wrapper around `mise run build:armv6`.
@@ -79,23 +80,27 @@ if it is missing:
 ssh weather-pi 'sudo apt-get update && sudo apt-get install -y python3'
 ```
 
-Build the binary and run the playbook:
+Provision the Pi once, then deploy the application:
 
 ```sh
 mise run build:armv6
+mise run provision
 mise run deploy
 ```
 
-`mise run deploy` runs `scripts/deploy.sh`, which installs the pinned
-collections from `ansible/requirements.yml` and then invokes
-`ansible-playbook ansible/playbooks/weather-pi.yml`. The playbook enables
-`ansible.posix.profile_tasks`, so each deploy prints per-task timings and a
-sorted `TASKS RECAP`. It installs and configures:
+`mise run provision` runs `ansible/playbooks/provision.yml`, and
+`mise run deploy` runs `ansible/playbooks/deploy.yml`. Both go through
+`scripts/ansible.sh`, which installs the pinned collections from
+`ansible/requirements.yml` and invokes `ansible-playbook` with Mitogen. The
+playbooks enable `ansible.posix.profile_tasks`, so each run prints per-task
+timings and a sorted `TASKS RECAP`.
 
-- `/usr/bin/weather-pi`
-- `/etc/weather-pi/greeter.toml` and `/etc/weather-pi/countdown.toml`
-- `/usr/share/weather-pi/*.bmp`
-- `/etc/systemd/system/weather-pi.service`
+Provisioning is the rare system-setup path. It installs and configures:
+
+- the `weather-pi` service user and group, hardware groups and directories
+- `iputils-ping` for the greeter watchdog and the SPI overlay enabled via
+  `dtparam=spi=on` in `/boot/firmware/config.txt` (or `/boot/config.txt`); the
+  playbook reboots once when the boot configuration changes
 - `unattended-upgrades`, `/etc/apt/apt.conf.d/20auto-upgrades` (weekly
   package-list refresh) and `/etc/apt/apt.conf.d/52unattended-upgrades-local`,
   including a scheduled automatic reboot at 02:00 when updates require one
@@ -110,19 +115,26 @@ sorted `TASKS RECAP`. It installs and configures:
   `/tmp` and `/var/tmp`
 - `/etc/reverse-ssh/id_ed25519` (generated once if missing),
   `/etc/reverse-ssh/known_hosts` and `/etc/systemd/system/reverse-ssh.service`
-- `iputils-ping` for the greeter watchdog and the SPI overlay enabled via
-  `dtparam=spi=on` in `/boot/firmware/config.txt` (or `/boot/config.txt`); the
-  playbook reboots once when the boot configuration changes
 
-It enables and starts `weather-pi.service`, `reverse-ssh.service`,
-`apt-daily.timer` and `apt-daily-upgrade.timer` (plus `zramswap.service` on
-releases without native zram support).
+It enables and starts `reverse-ssh.service`, `apt-daily.timer` and
+`apt-daily-upgrade.timer` (plus `zramswap.service` on releases without native
+zram support).
+
+Deploying is the common path. It installs and configures:
+
+- `/usr/bin/weather-pi`
+- `/etc/weather-pi/greeter.toml` and `/etc/weather-pi/countdown.toml`
+- `/usr/share/weather-pi/*.bmp`
+- `/etc/systemd/system/weather-pi.service`
+
+It enables and starts `weather-pi.service` and restarts it when the binary,
+configuration, assets or unit change.
 
 Roles are tagged with their role name. To provision the Pi before the reverse
 SSH tunnel is set up, skip that role:
 
 ```sh
-mise run deploy --skip-tags reverse_ssh
+mise run provision --skip-tags reverse_ssh
 ```
 
 The playbook prints the device's reverse SSH public key. If it is not enrolled
