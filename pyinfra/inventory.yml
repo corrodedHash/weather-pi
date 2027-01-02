@@ -1,0 +1,10 @@
+---
+weather-pi:
+  ssh_hostname: weatherpi
+  _sudo: true
+
+  reverse_ssh_host: vps.thasky.one
+  reverse_ssh_port: 24872
+  reverse_ssh_user: weatherpi
+  reverse_ssh_remote_port: 2201
+  reverse_ssh_host_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIF275P2Pz+OaJqU6/XNgHi2O8aqacBMsPClAyw+1U1G5 root@69af1fbedc7a"

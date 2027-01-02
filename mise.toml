@@ -1,32 +1,16 @@
-[env]
-# ansible-core 2.22 imports cryptography's deprecated DSA classes at startup,
-# printing a harmless CryptographyDeprecationWarning on every run. Ignore only
-# that warning until an ansible-core release with the upstream fix is available
-# (https://github.com/ansible/ansible/issues/88014).
-PYTHONWARNINGS = "ignore:DSA is deprecated:UserWarning"
-
 [tools]
 # Rust itself is pinned by rust-toolchain.toml, which rustup, cargo, editors and
 # mise all honour. Only auxiliary tools are declared here.
 # Prefer the statically linked musl builds of the prebuilt tools so they run on
 # NixOS without nix-ld; mise otherwise picks the glibc builds on Linux.
 "aqua:cross-rs/cross" = { version = "0.2.5", libc = "musl" }
-# uv powers the pipx/pypi backend for the Ansible tools. Mitogen is declared
-# as a dependency of ansible-core and loaded by scripts/deploy.sh.
+# uv powers the pypi backend for pyinfra.
 "aqua:astral-sh/uv" = { version = "0.14.0", libc = "musl" }
-"pypi:ansible-core" = { version = "2.22.1", with = "mitogen==0.3.55" }
-"pipx:ansible-lint" = "26.11.1"
-# Optional pyinfra deploy trial; shares the existing Ansible inventory.
 "pypi:pyinfra" = { version = "3.12.0", with = "pyyaml==6.0.5" }
 
 [tasks.check]
 description = "Format, lint and test the application"
-run = "cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo clippy --all-targets --all-features -- -D warnings && cargo test --all-targets && mise run lint:ansible && mise run lint:pyinfra"
-
-[tasks."lint:ansible"]
-description = "Lint Ansible playbooks and enforce the command/raw allowlist"
-dir = "ansible"
-run = "ansible-lint playbooks/provision.yml playbooks/deploy.yml"
+run = "cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo clippy --all-targets --all-features -- -D warnings && cargo test --all-targets && mise run lint:pyinfra"
 
 [tasks."lint:pyinfra"]
 description = "Syntax-check the pyinfra deploy scripts"
@@ -38,19 +22,11 @@ env = { CROSS_CONTAINER_ENGINE = "podman" }
 run = "cross build --target arm-unknown-linux-gnueabihf --release"
 
 [tasks.provision]
-description = "Provision weather-pi over SSH with Ansible (system, reverse SSH, unattended upgrades)"
-run = "bash scripts/ansible.sh provision"
-
-[tasks.deploy]
-description = "Deploy the weather-pi application over SSH with Ansible"
-run = "bash scripts/ansible.sh deploy"
-
-[tasks."provision:pyinfra"]
-description = "Provision weather-pi over SSH with pyinfra (trial; reuses the Ansible inventory)"
+description = "Provision weather-pi over SSH with pyinfra (system, reverse SSH, unattended upgrades)"
 run = "bash scripts/pyinfra.sh provision"
 
-[tasks."deploy:pyinfra"]
-description = "Deploy the weather-pi application over SSH with pyinfra (trial; reuses the Ansible inventory)"
+[tasks.deploy]
+description = "Deploy the weather-pi application over SSH with pyinfra"
 run = "bash scripts/pyinfra.sh deploy"
 
 [tasks.sim]

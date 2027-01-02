@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run a weather-pi pyinfra deploy over SSH using the existing Ansible inventory.
+# Run a weather-pi pyinfra deploy over SSH.
 # Usage: scripts/pyinfra.sh <provision|deploy> [pyinfra args...]
 set -euo pipefail
 
@@ -32,19 +32,6 @@ elif command -v pyinfra >/dev/null 2>&1; then
 else
     die "pyinfra is not installed; run 'mise install' first"
 fi
-
-if [[ -n "${WEATHER_PI_INVENTORY:-}" ]]; then
-    if [[ "$WEATHER_PI_INVENTORY" = /* ]]; then
-        inventory="$WEATHER_PI_INVENTORY"
-    else
-        inventory="$repo_root/$WEATHER_PI_INVENTORY"
-    fi
-else
-    inventory="$repo_root/ansible/inventory.yml"
-fi
-
-[[ -f "$inventory" ]] ||
-    die "missing inventory '$inventory'; set WEATHER_PI_INVENTORY or create ansible/inventory.yml (the pyinfra inventory reuses it)"
 
 cd "$repo_root"
 exec "${pyinfra_cmd[@]}" \

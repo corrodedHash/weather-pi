@@ -1,7 +1,0 @@
-{% if reverse_ssh_known_hosts | string | length > 0 %}
-{{ reverse_ssh_known_hosts | trim }}
-{% elif reverse_ssh_port | int == 22 %}
-{{ reverse_ssh_host }} {{ reverse_ssh_host_key | trim }}
-{% else %}
-[{{ reverse_ssh_host }}]:{{ reverse_ssh_port }} {{ reverse_ssh_host_key | trim }}
-{% endif %}
