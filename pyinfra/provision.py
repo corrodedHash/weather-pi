@@ -325,9 +325,9 @@ def provision_weather_pi() -> None:
 
     existing_groups = set(host.get_fact(Groups))
     available_groups = [group for group in hardware_groups if group in existing_groups]
-    server.group(name="Create weather-pi service group", group=service_group, system=True)
+    server.group(name=f"Create {service_group} group", group=service_group, system=True)
     server.user(
-        name="Create weather-pi service user", user=service_user, group=service_group,
+        name=f"Create {service_user} user", user=service_user, group=service_group,
         system=True, home="/var/lib/weather-pi", create_home=True, shell="/usr/sbin/nologin",
         groups=available_groups or None, append=True,
     )
