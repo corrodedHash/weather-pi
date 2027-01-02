@@ -8,10 +8,12 @@ PYTHONWARNINGS = "ignore:DSA is deprecated:UserWarning"
 [tools]
 # Rust itself is pinned by rust-toolchain.toml, which rustup, cargo, editors and
 # mise all honour. Only auxiliary tools are declared here.
-"aqua:cross-rs/cross" = "0.2.5"
+# Prefer the statically linked musl builds of the prebuilt tools so they run on
+# NixOS without nix-ld; mise otherwise picks the glibc builds on Linux.
+"aqua:cross-rs/cross" = { version = "0.2.5", libc = "musl" }
 # uv powers the pipx/pypi backend for the Ansible tools. Mitogen is declared
 # as a dependency of ansible-core and loaded by scripts/deploy.sh.
-"aqua:astral-sh/uv" = "0.14.0"
+"aqua:astral-sh/uv" = { version = "0.14.0", libc = "musl" }
 "pypi:ansible-core" = { version = "2.22.1", with = "mitogen==0.3.55" }
 "pipx:ansible-lint" = "26.11.1"
 # Optional pyinfra deploy trial; shares the existing Ansible inventory.
