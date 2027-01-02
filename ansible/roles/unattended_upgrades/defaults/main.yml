@@ -1,4 +1,0 @@
----
-unattended_upgrades_automatic_reboot: true
-unattended_upgrades_automatic_reboot_time: "02:00"
-unattended_upgrades_update_package_lists_interval: 7

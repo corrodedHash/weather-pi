@@ -1,7 +1,4 @@
-"""Deploy the weather-pi application with pyinfra.
-
-Equivalent to the Ansible ``weather_pi_app`` role / ``playbooks/deploy.yml``.
-"""
+"""Deploy the weather-pi application with pyinfra."""
 
 from __future__ import annotations
 

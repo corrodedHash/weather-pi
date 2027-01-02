@@ -1,10 +1,8 @@
 """Provision the weather-pi system with pyinfra.
 
-Equivalent to the Ansible ``provision.yml`` playbook and its four roles:
-unattended_upgrades, sd_preservation, reverse_ssh and weather_pi.
-
-Set ``WEATHER_PI_SKIP_ROLES=reverse_ssh`` (comma-separated role names) to skip
-roles, mirroring ``--skip-tags``.
+Runs the unattended upgrades, SD-card preservation, reverse SSH and weather-pi
+system setup. Set ``WEATHER_PI_SKIP_ROLES`` to a comma-separated list of role
+names to skip roles.
 """
 
 from __future__ import annotations
@@ -15,317 +13,187 @@ import shlex
 from pathlib import Path
 
 from pyinfra import config, host, logger
-from pyinfra.api import FactBase
 from pyinfra.facts.deb import DebPackages
-from pyinfra.facts.files import File, FileContents
+from pyinfra.facts.files import File, FileContents, FindFiles
 from pyinfra.facts.server import Groups, Mounts
 from pyinfra.operations import apt, files, python, server, systemd
 from pyinfra.operations.util import any_changed
 
-TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
+config.JINJA_ENV_KWARGS = {"trim_blocks": True}
 
-
-def _jinja_bool(value) -> bool:
-    if isinstance(value, str):
-        return value.strip().lower() in {"1", "true", "yes", "on"}
-    return bool(value)
-
-
-# Match Ansible's template module defaults/filters so an Ansible-provisioned
-# Pi is a no-op on the first pyinfra trial run.
-config.JINJA_ENV_KWARGS = {
-    "trim_blocks": True,
-    "keep_trailing_newline": True,
-}
-config.JINJA_FILTERS = {"bool": _jinja_bool}
-
-ROLE_NAMES = {"unattended_upgrades", "sd_preservation", "reverse_ssh", "weather_pi"}
+TEMPLATES = Path(__file__).resolve().parent / "templates"
+ROLE_NAMES = ("unattended_upgrades", "sd_preservation", "reverse_ssh", "weather_pi")
 SKIP_ROLES = {
     role.strip()
     for role in os.environ.get("WEATHER_PI_SKIP_ROLES", "").split(",")
     if role.strip()
 }
-unknown_roles = SKIP_ROLES - ROLE_NAMES
-if unknown_roles:
+if unknown_roles := SKIP_ROLES.difference(ROLE_NAMES):
     raise ValueError(
-        "Unknown WEATHER_PI_SKIP_ROLES value(s): "
-        f"{', '.join(sorted(unknown_roles))}; expected one of {', '.join(sorted(ROLE_NAMES))}"
+        f"Unknown WEATHER_PI_SKIP_ROLES value(s): {', '.join(sorted(unknown_roles))}; "
+        f"expected one of {', '.join(ROLE_NAMES)}"
     )
 
 
-class SwapPackageFiles(FactBase):
-    """Return dpkg metadata files for the Pi's native zram implementations."""
-
-    default = list
-
-    def command(self) -> str:
-        return (
-            "find /var/lib/dpkg/info -maxdepth 1 -type f "
-            "\\( -name 'rpi-swap.list' -o -name 'rpi-swap:*.list' "
-            "-o -name 'systemd-zram-generator.list' "
-            "-o -name 'systemd-zram-generator:*.list' \\) "
-            "2>/dev/null || true"
-        )
-
-    def process(self, output: list[str]) -> list[str]:
-        return [line.strip() for line in output if line.strip()]
-
-
-class SwapUnitFiles(FactBase):
-    """Return zram/dphys-swapfile unit files installed on disk."""
-
-    default = list
-
-    def command(self) -> str:
-        return (
-            "find /etc/systemd/system /usr/lib/systemd/system /lib/systemd/system "
-            "-maxdepth 1 -type f "
-            "\\( -name zramswap.service -o -name dphys-swapfile.service \\) "
-            "2>/dev/null || true"
-        )
-
-    def process(self, output: list[str]) -> list[str]:
-        return [line.strip() for line in output if line.strip()]
-
-
-def setting(key: str, default):
+def _setting(key: str, default):
     value = host.data.get(key, default)
     return default if value is None else value
 
 
+def _bool(value) -> bool:
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "on"}
+    return bool(value)
+
+
+def _dir(path: str, mode: str = "0755", group: str = "root") -> None:
+    files.directory(name=f"Create {path}", path=path, present=True, user="root", group=group, mode=mode)
+
+
+def _template(template: str, dest: str, **kwargs):
+    return files.template(
+        name=f"Install {dest}",
+        src=str(TEMPLATES / template),
+        dest=dest,
+        user="root",
+        group=kwargs.pop("group", "root"),
+        mode=kwargs.pop("mode", "0644"),
+        **kwargs,
+    )
+
+
+def _install(*packages: str, **kwargs):
+    missing = [package for package in packages if package not in host.get_fact(DebPackages)]
+    if missing:
+        return apt.packages(name=f"Install {', '.join(missing)}", packages=missing, **kwargs)
+    return None
+
+
+def _service(service: str, *, name: str | None = None, **kwargs):
+    kwargs.setdefault("running", True)
+    return systemd.service(name=name or f"Manage {service}", service=service, **kwargs)
+
+
 def provision_unattended_upgrades() -> None:
-    automatic_reboot = setting("unattended_upgrades_automatic_reboot", True)
-    automatic_reboot_time = setting("unattended_upgrades_automatic_reboot_time", "02:00")
-    update_interval = setting("unattended_upgrades_update_package_lists_interval", 7)
-
-    if "unattended-upgrades" not in host.get_fact(DebPackages):
-        apt.packages(
-            name="Install unattended-upgrades",
-            packages=["unattended-upgrades"],
-            update=True,
-        )
-
-    files.template(
-        name="Configure periodic APT updates and unattended upgrades",
-        src=str(TEMPLATES_DIR / "20auto-upgrades.j2"),
-        dest="/etc/apt/apt.conf.d/20auto-upgrades",
-        user="root",
-        group="root",
-        mode="0644",
-        unattended_upgrades_update_package_lists_interval=update_interval,
+    _install("unattended-upgrades", update=True)
+    _template(
+        "20auto-upgrades.j2", "/etc/apt/apt.conf.d/20auto-upgrades",
+        unattended_upgrades_update_package_lists_interval=_setting(
+            "unattended_upgrades_update_package_lists_interval", 7
+        ),
     )
-
-    files.template(
-        name="Configure unattended-upgrades reboot policy",
-        src=str(TEMPLATES_DIR / "52unattended-upgrades-local.j2"),
-        dest="/etc/apt/apt.conf.d/52unattended-upgrades-local",
-        user="root",
-        group="root",
-        mode="0644",
-        unattended_upgrades_automatic_reboot=automatic_reboot,
-        unattended_upgrades_automatic_reboot_time=automatic_reboot_time,
+    _template(
+        "52unattended-upgrades-local.j2", "/etc/apt/apt.conf.d/52unattended-upgrades-local",
+        unattended_upgrades_automatic_reboot=_bool(
+            _setting("unattended_upgrades_automatic_reboot", True)
+        ),
+        unattended_upgrades_automatic_reboot_time=_setting(
+            "unattended_upgrades_automatic_reboot_time", "02:00"
+        ),
     )
-
     for timer in ("apt-daily.timer", "apt-daily-upgrade.timer"):
-        systemd.service(
-            name=f"Enable and start {timer}",
-            service=timer,
-            running=True,
-            enabled=True,
-        )
+        _service(timer, name=f"Enable and start {timer}", enabled=True)
 
 
 def provision_sd_preservation() -> None:
-    fstab_path = str(setting("sd_preservation_fstab_path", "/etc/fstab"))
-    root_commit_interval = str(setting("sd_preservation_root_commit_interval", 600))
-    journal_runtime_max_use = str(setting("sd_preservation_journal_runtime_max_use", "32M"))
-    zram_algorithm = setting("sd_preservation_zram_algorithm", "zstd")
-    zram_percent = setting("sd_preservation_zram_percent", 50)
-    zram_priority = setting("sd_preservation_zram_priority", 100)
-    tmp_size = str(setting("sd_preservation_tmp_size", "32M"))
-    var_tmp_size = str(setting("sd_preservation_var_tmp_size", "16M"))
+    fstab = str(_setting("sd_preservation_fstab_path", "/etc/fstab"))
+    commit_interval = str(_setting("sd_preservation_root_commit_interval", 600))
+    journal_size = str(_setting("sd_preservation_journal_runtime_max_use", "32M"))
+    tmp_sizes = {
+        "/tmp": str(_setting("sd_preservation_tmp_size", "32M")),
+        "/var/tmp": str(_setting("sd_preservation_var_tmp_size", "16M")),
+    }
 
-    package_files = host.get_fact(SwapPackageFiles)
-    unit_files = host.get_fact(SwapUnitFiles)
-    installed_services = {Path(path).name for path in unit_files}
-
-    native_zram = bool(package_files)
-    has_rpi_swap = any(
-        re.match(r"^rpi-swap(:.*)?\.list$", Path(path).name) for path in package_files
-    )
+    packages = host.get_fact(DebPackages)
+    has_rpi_swap = "rpi-swap" in packages
+    native_zram = has_rpi_swap or "systemd-zram-generator" in packages
+    unit_args = [r"\(", "-name", "zramswap.service", "-o", "-name", "dphys-swapfile.service", r"\)"]
+    installed_services = {
+        Path(path).name
+        for directory in ("/etc/systemd/system", "/usr/lib/systemd/system", "/lib/systemd/system")
+        for path in host.get_fact(FindFiles, path=directory, maxdepth=1, args=unit_args)
+    }
 
     if native_zram:
         if "zramswap.service" in installed_services:
-            systemd.service(
-                name="Disable conflicting zram-tools service",
-                service="zramswap.service",
-                running=False,
-                enabled=False,
+            _service(
+                "zramswap.service", name="Disable conflicting zram-tools service",
+                running=False, enabled=False,
             )
-
         if has_rpi_swap:
-            files.directory(
-                name="Create rpi-swap drop-in directory",
-                path="/etc/rpi/swap.conf.d",
-                present=True,
-                user="root",
-                group="root",
-                mode="0755",
-            )
-            files.template(
-                name="Configure rpi-swap to keep swap in RAM",
-                src=str(TEMPLATES_DIR / "rpi-swap.conf.j2"),
-                dest="/etc/rpi/swap.conf.d/10-weather-pi-sd.conf",
-                user="root",
-                group="root",
-                mode="0644",
-            )
+            _dir("/etc/rpi/swap.conf.d")
+            _template("rpi-swap.conf.j2", "/etc/rpi/swap.conf.d/10-weather-pi-sd.conf")
     else:
-        if "zram-tools" not in host.get_fact(DebPackages):
-            zram_install = apt.packages(
-                name="Install zram-tools",
-                packages=["zram-tools"],
-                update=True,
-                cache_time=3600,
-            )
+        zram_install = _install("zram-tools", update=True, cache_time=3600)
+        if zram_install is not None:
             systemd.daemon_reload(
                 name="Reload systemd after installing zram-tools",
                 _if=zram_install.did_change,
             )
-
-        zram_config = files.template(
-            name="Configure zram swap",
-            src=str(TEMPLATES_DIR / "zramswap.j2"),
-            dest="/etc/default/zramswap",
-            user="root",
-            group="root",
-            mode="0644",
-            sd_preservation_zram_algorithm=zram_algorithm,
-            sd_preservation_zram_percent=zram_percent,
-            sd_preservation_zram_priority=zram_priority,
+        zram_config = _template(
+            "zramswap.j2", "/etc/default/zramswap",
+            sd_preservation_zram_algorithm=_setting("sd_preservation_zram_algorithm", "zstd"),
+            sd_preservation_zram_percent=_setting("sd_preservation_zram_percent", 50),
+            sd_preservation_zram_priority=_setting("sd_preservation_zram_priority", 100),
         )
-
-        systemd.service(
-            name="Enable and start zramswap.service",
-            service="zramswap.service",
-            running=True,
-            enabled=True,
-        )
-
-        systemd.service(
-            name="Restart zramswap.service after configuration change",
-            service="zramswap.service",
-            running=True,
-            restarted=True,
-            _if=zram_config.did_change,
+        _service("zramswap.service", name="Enable and start zramswap.service", enabled=True)
+        _service(
+            "zramswap.service", name="Restart zramswap.service after configuration change",
+            restarted=True, _if=zram_config.did_change,
         )
 
     if "dphys-swapfile.service" in installed_services:
-        systemd.service(
-            name="Disable swap file service on the SD card",
-            service="dphys-swapfile.service",
-            running=False,
-            enabled=False,
+        _service(
+            "dphys-swapfile.service", name="Disable swap file service on the SD card",
+            running=False, enabled=False,
         )
 
-    files.directory(
-        name="Create journald drop-in directory",
-        path="/etc/systemd/journald.conf.d",
-        present=True,
-        user="root",
-        group="root",
-        mode="0755",
+    _dir("/etc/systemd/journald.conf.d")
+    journald_config = _template(
+        "journald-sd.conf.j2", "/etc/systemd/journald.conf.d/10-weather-pi-sd.conf",
+        sd_preservation_journal_runtime_max_use=journal_size,
+    )
+    _service(
+        "systemd-journald.service", name="Restart systemd-journald after configuration change",
+        restarted=True, _if=journald_config.did_change,
     )
 
-    journald_config = files.template(
-        name="Configure volatile journald",
-        src=str(TEMPLATES_DIR / "journald-sd.conf.j2"),
-        dest="/etc/systemd/journald.conf.d/10-weather-pi-sd.conf",
-        user="root",
-        group="root",
-        mode="0644",
-        sd_preservation_journal_runtime_max_use=journal_runtime_max_use,
-    )
-
-    systemd.service(
-        name="Restart systemd-journald after configuration change",
-        service="systemd-journald.service",
-        running=True,
-        restarted=True,
-        _if=journald_config.did_change,
-    )
-
-    fstab_lines = host.get_fact(FileContents, path=fstab_path) or []
+    lines = host.get_fact(FileContents, path=fstab) or []
     root_line = next(
-        (
-            line
-            for line in fstab_lines
-            if re.search(r"^\s*[^#\s]\S*\s+/\s+ext4\s+", line)
-        ),
-        "",
+        (line for line in lines if re.search(r"^\s*[^#\s]\S*\s+/\s+ext4\s+", line)), ""
     )
     if not root_line:
         raise ValueError(
-            f"No ext4 entry for / found in {fstab_path}; refusing to guess root mount options."
+            f"No ext4 entry for / found in {fstab}; refusing to guess root mount options."
         )
 
-    root_options = root_line.split()[3]
-    option_list = root_options.split(",")
+    options = root_line.split()[3].split(",")
+    updated_options = list(options)
+    if "noatime" not in updated_options:
+        updated_options.append("noatime")
+    commit_index = next((i for i, o in enumerate(updated_options) if o.startswith("commit=")), None)
+    desired_commit = f"commit={commit_interval}"
+    if commit_index is None:
+        updated_options.append(desired_commit)
+    else:
+        updated_options[commit_index] = desired_commit
     root_ops = []
-
-    if "noatime" not in option_list:
+    if updated_options != options:
         root_ops.append(
             files.replace(
-                name="Add noatime to root mount options",
-                path=fstab_path,
-                text=(
-                    r"^([[:space:]]*[^[:space:]]+[[:space:]]+/[[:space:]]+"
-                    r"ext4[[:space:]]+)([^[:space:]]+)(.*)$"
-                ),
-                replace=r"\1\2,noatime\3",
+                name="Update root mount options",
+                path=fstab,
+                text=r"^([[:space:]]*[^[:space:]]+[[:space:]]+/[[:space:]]+ext4[[:space:]]+)[^[:space:]]+",
+                replace=rf"\1{','.join(updated_options)}",
                 backup=True,
                 extended_regex=True,
             )
         )
 
-    commit_option = next(
-        (option for option in option_list if option.startswith("commit=")),
-        None,
-    )
-    if commit_option != f"commit={root_commit_interval}":
-        if commit_option is not None:
-            root_ops.append(
-                files.replace(
-                    name="Update commit interval on root mount options",
-                    path=fstab_path,
-                    text=(
-                        r"^([[:space:]]*[^[:space:]]+[[:space:]]+/[[:space:]]+"
-                        r"ext4[[:space:]]+[^[:space:]]*?)commit=[^,[:space:]]*"
-                    ),
-                    replace=rf"\1commit={root_commit_interval}",
-                    backup=True,
-                    extended_regex=True,
-                )
-            )
-        else:
-            root_ops.append(
-                files.replace(
-                    name="Add commit interval to root mount options",
-                    path=fstab_path,
-                    text=(
-                        r"^([[:space:]]*[^[:space:]]+[[:space:]]+/[[:space:]]+"
-                        r"ext4[[:space:]]+)([^[:space:]]+)(.*)$"
-                    ),
-                    replace=rf"\1\2,commit={root_commit_interval}\3",
-                    backup=True,
-                    extended_regex=True,
-                )
-            )
-
-    for mount_path, size in (("/tmp", tmp_size), ("/var/tmp", var_tmp_size)):
+    for mount_path, size in tmp_sizes.items():
         files.line(
-            name=f"Ensure {mount_path} is a tmpfs entry in /etc/fstab",
-            path=fstab_path,
+            name=f"Ensure {mount_path} is a tmpfs entry in {fstab}",
+            path=fstab,
             line=rf"^[[:space:]]*[^[:space:]]+[[:space:]]+{mount_path}[[:space:]]+",
             replace=(
                 f"tmpfs {mount_path} tmpfs "
@@ -337,12 +205,9 @@ def provision_sd_preservation() -> None:
         )
 
     mounts = host.get_fact(Mounts)
-    for mount_path in ("/tmp", "/var/tmp"):
+    for mount_path in tmp_sizes:
         if mounts.get(mount_path, {}).get("type") != "tmpfs":
-            server.shell(
-                name=f"Mount {mount_path}",
-                commands=[shlex.join(["mount", mount_path])],
-            )
+            server.shell(name=f"Mount {mount_path}", commands=[shlex.join(["mount", mount_path])])
 
     if root_ops:
         server.shell(
@@ -352,277 +217,146 @@ def provision_sd_preservation() -> None:
         )
 
 
-def provision_reverse_ssh() -> None:
-    reverse_ssh_host = str(setting("reverse_ssh_host", "")).strip()
-    reverse_ssh_port_raw = setting("reverse_ssh_port", 22)
-    reverse_ssh_user = str(setting("reverse_ssh_user", "")).strip()
-    reverse_ssh_remote_bind = str(setting("reverse_ssh_remote_bind", "127.0.0.1"))
-    reverse_ssh_remote_port_raw = setting("reverse_ssh_remote_port", "")
-    reverse_ssh_local_host = str(setting("reverse_ssh_local_host", "localhost"))
-    reverse_ssh_local_port = setting("reverse_ssh_local_port", 22)
-    reverse_ssh_host_key = str(setting("reverse_ssh_host_key", "")).strip()
-    reverse_ssh_known_hosts = str(setting("reverse_ssh_known_hosts", "")).strip()
+REVERSE_SSH_ERROR = (
+    "Set reverse_ssh_host, reverse_ssh_user, reverse_ssh_remote_port and "
+    "reverse_ssh_host_key (or reverse_ssh_known_hosts) in the inventory."
+)
 
-    validation_error = (
-        "Set reverse_ssh_host, reverse_ssh_user, reverse_ssh_remote_port and "
-        "reverse_ssh_host_key (or reverse_ssh_known_hosts) in the inventory."
-    )
+
+def _port(value) -> int:
     try:
-        reverse_ssh_port = int(reverse_ssh_port_raw)
-        reverse_ssh_remote_port = int(reverse_ssh_remote_port_raw)
+        port = int(value)
     except (TypeError, ValueError):
-        raise ValueError(validation_error) from None
+        raise ValueError(REVERSE_SSH_ERROR) from None
+    if not 1 <= port <= 65535:
+        raise ValueError(REVERSE_SSH_ERROR)
+    return port
 
-    if (
-        not reverse_ssh_host
-        or not reverse_ssh_user
-        or str(reverse_ssh_remote_port_raw).strip() == ""
-        or not 1 <= reverse_ssh_port <= 65535
-        or not 1 <= reverse_ssh_remote_port <= 65535
-        or not (reverse_ssh_host_key or reverse_ssh_known_hosts)
-    ):
-        raise ValueError(validation_error)
 
-    service_name = str(setting("reverse_ssh_service_name", "reverse-ssh"))
-    service_user = str(setting("reverse_ssh_service_user", "reverse-ssh"))
-    service_group = str(setting("reverse_ssh_service_group", "reverse-ssh"))
-    state_dir = str(setting("reverse_ssh_state_dir", "/etc/reverse-ssh"))
-    identity_file = str(
-        setting("reverse_ssh_identity_file", f"{state_dir}/id_ed25519")
-    )
-    known_hosts_file = str(
-        setting("reverse_ssh_known_hosts_file", f"{state_dir}/known_hosts")
-    )
-    inventory_hostname = str(setting("inventory_hostname", host.name))
+def _show_public_key(path: str) -> bool:
+    lines = host.get_fact(FileContents, path=path)
+    if lines:
+        logger.info(
+            "Reverse-SSH public key (enroll on the VPS if not done already): %s",
+            "\n".join(lines).strip(),
+        )
+    return False
 
-    server.group(
-        name="Create reverse-ssh service group",
-        group=service_group,
-        system=True,
-    )
 
+def provision_reverse_ssh() -> None:
+    remote_host = str(_setting("reverse_ssh_host", "")).strip()
+    remote_user = str(_setting("reverse_ssh_user", "")).strip()
+    port = _port(_setting("reverse_ssh_port", 22))
+    remote_port = _port(_setting("reverse_ssh_remote_port", ""))
+    remote_host_key = str(_setting("reverse_ssh_host_key", "")).strip()
+    known_hosts = str(_setting("reverse_ssh_known_hosts", "")).strip()
+    if not (remote_host and remote_user and (remote_host_key or known_hosts)):
+        raise ValueError(REVERSE_SSH_ERROR)
+
+    service_name = str(_setting("reverse_ssh_service_name", "reverse-ssh"))
+    service_user = str(_setting("reverse_ssh_service_user", "reverse-ssh"))
+    service_group = str(_setting("reverse_ssh_service_group", "reverse-ssh"))
+    state_dir = str(_setting("reverse_ssh_state_dir", "/etc/reverse-ssh"))
+    identity = str(_setting("reverse_ssh_identity_file", f"{state_dir}/id_ed25519"))
+    known_hosts_file = str(_setting("reverse_ssh_known_hosts_file", f"{state_dir}/known_hosts"))
+    hostname = str(_setting("inventory_hostname", host.name))
+    remote_bind = str(_setting("reverse_ssh_remote_bind", "127.0.0.1"))
+    local_host = str(_setting("reverse_ssh_local_host", "localhost"))
+    local_port = _setting("reverse_ssh_local_port", 22)
+
+    server.group(name="Create reverse-ssh service group", group=service_group, system=True)
     server.user(
-        name="Create reverse-ssh service user",
-        user=service_user,
-        group=service_group,
-        system=True,
-        shell="/usr/sbin/nologin",
-        home="/nonexistent",
-        create_home=False,
-        ensure_home=False,
+        name="Create reverse-ssh service user", user=service_user, group=service_group,
+        system=True, shell="/usr/sbin/nologin", home="/nonexistent",
+        create_home=False, ensure_home=False,
     )
+    _dir(state_dir, mode="0750", group=service_group)
 
-    files.directory(
-        name="Create reverse-ssh configuration directory",
-        path=state_dir,
-        present=True,
-        user="root",
-        group=service_group,
-        mode="0750",
-    )
+    if not host.get_fact(File, path=identity):
+        server.shell(name="Generate reverse-ssh identity", commands=[
+            shlex.join((
+                "ssh-keygen", "-q", "-t", "ed25519", "-N", "",
+                "-C", f"reverse-ssh@{hostname}", "-f", identity,
+            ))
+        ])
 
-    if not host.get_fact(File, path=identity_file):
-        server.shell(
-            name="Generate reverse-ssh identity",
-            commands=[
-                shlex.join(
-                    [
-                        "ssh-keygen",
-                        "-q",
-                        "-t",
-                        "ed25519",
-                        "-N",
-                        "",
-                        "-C",
-                        f"reverse-ssh@{inventory_hostname}",
-                        "-f",
-                        identity_file,
-                    ]
-                )
-            ],
+    for path, mode in ((identity, "0600"), (f"{identity}.pub", "0644")):
+        files.file(
+            name=f"Secure {Path(path).name}", path=path,
+            user=service_user, group=service_group, mode=mode,
         )
 
-    files.file(
-        name="Secure reverse-ssh identity file",
-        path=identity_file,
-        user=service_user,
-        group=service_group,
-        mode="0600",
-    )
-    files.file(
-        name="Secure reverse-ssh public key file",
-        path=f"{identity_file}.pub",
-        user=service_user,
-        group=service_group,
-        mode="0644",
-    )
+    python.call(name="Show reverse-ssh public key", function=_show_public_key, path=f"{identity}.pub")
 
-    def show_reverse_ssh_public_key(public_key_file: str) -> bool:
-        lines = host.get_fact(FileContents, path=public_key_file)
-        if lines:
-            logger.info(
-                "Reverse-SSH public key (enroll on the VPS if not done already): %s",
-                "\n".join(lines).strip(),
-            )
-        return False
-
-    python.call(
-        name="Show reverse-ssh public key",
-        function=show_reverse_ssh_public_key,
-        public_key_file=f"{identity_file}.pub",
+    ssh_vars = dict(
+        reverse_ssh_host=remote_host, reverse_ssh_port=port, reverse_ssh_user=remote_user,
+        reverse_ssh_remote_bind=remote_bind, reverse_ssh_remote_port=remote_port,
+        reverse_ssh_local_host=local_host, reverse_ssh_local_port=local_port,
     )
-
-    known_hosts_op = files.template(
-        name="Install reverse-ssh known_hosts",
-        src=str(TEMPLATES_DIR / "known_hosts.j2"),
-        dest=known_hosts_file,
-        user="root",
-        group=service_group,
-        mode="0640",
-        reverse_ssh_host=reverse_ssh_host,
-        reverse_ssh_port=reverse_ssh_port,
-        reverse_ssh_host_key=reverse_ssh_host_key,
-        reverse_ssh_known_hosts=reverse_ssh_known_hosts,
+    known_hosts_op = _template(
+        "known_hosts.j2", known_hosts_file, mode="0640", group=service_group, **ssh_vars,
+        reverse_ssh_host_key=remote_host_key, reverse_ssh_known_hosts=known_hosts,
     )
-
-    unit_op = files.template(
-        name="Install reverse-ssh systemd unit",
-        src=str(TEMPLATES_DIR / "reverse-ssh.service.j2"),
-        dest=f"/etc/systemd/system/{service_name}.service",
-        user="root",
-        group="root",
-        mode="0644",
-        reverse_ssh_host=reverse_ssh_host,
-        reverse_ssh_port=reverse_ssh_port,
-        reverse_ssh_user=reverse_ssh_user,
-        reverse_ssh_remote_bind=reverse_ssh_remote_bind,
-        reverse_ssh_remote_port=reverse_ssh_remote_port,
-        reverse_ssh_local_host=reverse_ssh_local_host,
-        reverse_ssh_local_port=reverse_ssh_local_port,
-        reverse_ssh_service_user=service_user,
-        reverse_ssh_service_group=service_group,
-        reverse_ssh_identity_file=identity_file,
-        reverse_ssh_known_hosts_file=known_hosts_file,
+    unit_op = _template(
+        "reverse-ssh.service.j2", f"/etc/systemd/system/{service_name}.service", **ssh_vars,
+        reverse_ssh_service_user=service_user, reverse_ssh_service_group=service_group,
+        reverse_ssh_identity_file=identity, reverse_ssh_known_hosts_file=known_hosts_file,
     )
-
     systemd.daemon_reload(
-        name="Reload systemd after reverse-ssh unit change",
-        _if=unit_op.did_change,
+        name="Reload systemd after reverse-ssh unit change", _if=unit_op.did_change
     )
-
-    systemd.service(
-        name="Enable and start reverse-ssh.service",
-        service=f"{service_name}.service",
-        running=True,
-        enabled=True,
-    )
-
-    systemd.service(
-        name="Restart reverse-ssh.service after changes",
-        service=f"{service_name}.service",
-        running=True,
-        restarted=True,
-        _if=any_changed(known_hosts_op, unit_op),
+    _service(f"{service_name}.service", name="Enable and start reverse-ssh.service", enabled=True)
+    _service(
+        f"{service_name}.service", name="Restart reverse-ssh.service after changes",
+        restarted=True, _if=any_changed(known_hosts_op, unit_op),
     )
 
 
 def provision_weather_pi() -> None:
-    service_user = str(setting("weather_pi_service_user", "weather-pi"))
-    service_group = str(setting("weather_pi_service_group", "weather-pi"))
-    hardware_groups = setting("weather_pi_hardware_groups", ["spi", "gpio"])
-    boot_config_paths = setting(
-        "weather_pi_boot_config_paths",
-        ["/boot/firmware/config.txt", "/boot/config.txt"],
+    service_user = str(_setting("weather_pi_service_user", "weather-pi"))
+    service_group = str(_setting("weather_pi_service_group", "weather-pi"))
+    hardware_groups = _setting("weather_pi_hardware_groups", ["spi", "gpio"])
+    boot_config_paths = _setting(
+        "weather_pi_boot_config_paths", ["/boot/firmware/config.txt", "/boot/config.txt"]
     )
 
-    if "iputils-ping" not in host.get_fact(DebPackages):
-        apt.packages(
-            name="Install runtime dependencies",
-            packages=["iputils-ping"],
-            update=True,
-        )
+    _install("iputils-ping", update=True)
 
     existing_groups = set(host.get_fact(Groups))
-    available_groups = [
-        group for group in hardware_groups if group in existing_groups
-    ]
-
-    server.group(
-        name="Create weather-pi service group",
-        group=service_group,
-        system=True,
-    )
-
+    available_groups = [group for group in hardware_groups if group in existing_groups]
+    server.group(name="Create weather-pi service group", group=service_group, system=True)
     server.user(
-        name="Create weather-pi service user",
-        user=service_user,
-        group=service_group,
-        system=True,
-        home="/var/lib/weather-pi",
-        create_home=True,
-        shell="/usr/sbin/nologin",
-        groups=available_groups or None,
-        append=True,
+        name="Create weather-pi service user", user=service_user, group=service_group,
+        system=True, home="/var/lib/weather-pi", create_home=True, shell="/usr/sbin/nologin",
+        groups=available_groups or None, append=True,
     )
 
     boot_config = next(
-        (
-            path
-            for path in boot_config_paths
-            if host.get_fact(File, path=path)
-        ),
-        None,
+        (path for path in boot_config_paths if host.get_fact(File, path=path)), None
     )
     if boot_config is None:
-        raise ValueError(
-            f"No boot configuration found in {', '.join(boot_config_paths)}"
-        )
-
+        raise ValueError(f"No boot configuration found in {', '.join(boot_config_paths)}")
     boot_lines = host.get_fact(FileContents, path=boot_config) or []
-    spi_enabled = any(
-        re.match(r"^[ \t]*dtparam=spi=on[ \t]*$", line) for line in boot_lines
-    )
-
-    if not spi_enabled:
+    if not any(re.match(r"^[ \t]*dtparam=spi=on[ \t]*$", line) for line in boot_lines):
         spi_op = files.block(
-            name="Enable SPI in the boot configuration",
-            path=boot_config,
+            name="Enable SPI in the boot configuration", path=boot_config,
             content="[all]\ndtparam=spi=on",
-            marker="# {mark} ANSIBLE MANAGED BLOCK weather-pi SPI",
+            marker="# {mark} PYINFRA MANAGED BLOCK weather-pi SPI",
         )
         server.reboot(
-            name="Reboot to apply boot configuration",
-            reboot_timeout=300,
+            name="Reboot to apply boot configuration", reboot_timeout=300,
             _if=spi_op.did_change,
         )
 
-    files.directory(
-        name="Create weather-pi configuration directory",
-        path="/etc/weather-pi",
-        present=True,
-        user="root",
-        group="root",
-        mode="0755",
-    )
-
-    files.directory(
-        name="Create weather-pi asset directory",
-        path="/usr/share/weather-pi",
-        present=True,
-        user="root",
-        group="root",
-        mode="0755",
-    )
+    for directory in ("/etc/weather-pi", "/usr/share/weather-pi"):
+        _dir(directory)
 
 
-if "unattended_upgrades" not in SKIP_ROLES:
-    provision_unattended_upgrades()
-
-if "sd_preservation" not in SKIP_ROLES:
-    provision_sd_preservation()
-
-if "reverse_ssh" not in SKIP_ROLES:
-    provision_reverse_ssh()
-
-if "weather_pi" not in SKIP_ROLES:
-    provision_weather_pi()
+for name, provision in (
+    ("unattended_upgrades", provision_unattended_upgrades),
+    ("sd_preservation", provision_sd_preservation),
+    ("reverse_ssh", provision_reverse_ssh),
+    ("weather_pi", provision_weather_pi),
+):
+    if name not in SKIP_ROLES:
+        provision()
