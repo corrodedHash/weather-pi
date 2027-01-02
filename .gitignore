@@ -7,3 +7,6 @@
 # Python bytecode from local py_compile runs
 __pycache__/
 *.pyc
+
+# Debug log written by pyinfra on unexpected internal errors
+/pyinfra-debug.log
